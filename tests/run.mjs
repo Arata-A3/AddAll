@@ -167,6 +167,37 @@ await test('周回すると相棒は Lv1 に戻り、道のランクと通算の
     const s = save(); const x = s.homs[0]; return { run: s.run, lv: x.lv, rk: x.rk, f: x.f, mazeBest: s.life.mazeBest };`);
   ok(r.run === 3 && r.lv === 1 && r.rk.mason === 4 && r.rk.artisan === 1 && r.f === 1 && r.mazeBest === 12, JSON.stringify(r));
 });
+await test('1e308 を超える数でも、すべての画面が開けて、買えるだけ買うと一気に上がる', async () => {
+  const huge = { ...mid, mana: '5e5000', stones: '3e1200', skill: '1e400', st: { ...mid.st, totalMana: '1e5000' }, life: { ...mid.life, totalMana: '1e5000', taps: '1e900' },
+    inv: { copper: '1e700', weed: 9000 }, mc: { m1: 3000, m2: 3000 }, run: 3001, pu: { mana: 3000, power: 3000 }, unlocked: { a1: true, a2: true, a3: true }, open: { ...opened, stone: 1 } };
+  await open(huge);
+  const r = await ev(`${H} const seen = {};
+    for (const t of ['gather', 'lab', 'tools', 'mission', 'up']) { tab(t); await sleep(120); seen[t] = q('#main').innerText.length; }
+    q('[data-act="upview"][data-id="stone"]').click(); await sleep(80); const stoneTxt = q('#main').innerText;
+    q('[data-act="upview"][data-id="ach"]').click(); await sleep(80);
+    q('[data-act="upview"][data-id="shop"]').click(); await sleep(80);
+    q('[data-act="buymax"][data-id="tool"]').click(); await sleep(80);
+    const s = save();
+    return { seen, mana: q('#hMana').textContent, tool: s.up.tool, saved: typeof s.mana, stoneTxt: /3\\.00e1200/.test(stoneTxt), nan: /NaN|Infinity|undefined/.test(document.body.innerText) };`);
+  ok(Object.values(r.seen).every(n => n > 50) && /^\d\.\d\de\d+$/.test(r.mana) && r.tool > 1000 && r.saved === 'string' && r.stoneTxt && !r.nan, JSON.stringify(r));
+});
+await test('指数が100万を超える数は e1.23e45 の形で書かれ、保存して開き直しても同じ', async () => {
+  await open({ ...mid, mana: '1.5e2000000' });
+  const a = await ev(`return document.getElementById('hMana').textContent;`);
+  await ev(`${H} save(); return 1;`);
+  await send('Page.navigate', { url: BASE + '__blank' }); await sleep(300);
+  await send('Page.navigate', { url: BASE }); await sleep(1500);
+  const b = await ev(`return document.getElementById('hMana').textContent;`);
+  ok(/^e2\.\d\de6$/.test(a) && a === b, a + ' / ' + b);
+});
+await test('精錬のボタンで品質が上がる', async () => {
+  await open({ ...mid, inv: { ...mid.inv, stone: 1000 }, reg: { ...mid.reg, stone: true } });
+  const r = await ev(`${H} tab('lab'); await sleep(100); q('[data-act="labview"][data-id="refine"]').click(); await sleep(100);
+    q('[data-act="refine"][data-id="stone"]').click(); await sleep(60);
+    const b = q('[data-act="refinemax"][data-id="stone"]'); b.click(); await sleep(30); b.click(); await sleep(80);
+    return save().ref.stone;`);
+  ok(r === 20, String(r));
+});
 await test('明るさの設定が保存され、開き直しても当たる', async () => {
   await ev(`${H} q('#gear').click(); await sleep(50); q('[data-theme-v="light"]').click(); await sleep(50); return 1;`);
   await send('Page.navigate', { url: BASE + '__blank' }); await sleep(300);

@@ -43,38 +43,40 @@ await ev(`window.__E(${JSON.stringify(`(() => {
   fxQuiet = true; toast = () => {}; banner = () => {}; update = () => {}; render = () => {};
   S = fresh(); S.pref.intro = true; S.runAt = VT; S.created = VT;
   const FR = 0.25, BR = ${process.env.NOBRUTE ? 0 : 0.25};
+  const can = (c, fr) => c !== null && S.mana.mul(fr).gte(c);
   const tapArea = () => unlockedAreas().slice(-1)[0].id;
   function tap() {
-    S.area = tapArea(); S.st.manual++; S.life.taps = (S.life.taps || 0) + 1;
-    S.st.areaTaps[S.area] = (S.st.areaTaps[S.area] || 0) + exploreMult();
-    S.skill += skillGain(); gainExp(EXP_TAP); gather(power());
+    S.area = tapArea(); S.st.manual++; S.life.taps = S.life.taps.add(1);
+    addDepth(S.area, exploreMult());
+    S.skill = S.skill.add(skillGain()); gainExp(EXP_TAP); gather(power());
   }
+  // 稼ぐ力の伸びが費用に比べて一番大きい強化を、買えるだけの半分ずつ買う
   function buyUps() {
-    if (!S.up.autodis && S.mana >= 300 && S.up.fam_a1 > 0) buy('autodis');
+    if (!S.up.autodis && S.mana.gte(300) && S.up.fam_a1 > 0) buy('autodis');
     for (let n = 0; n < 300; n++) {
       const ids = ['tool', 'furnace', 'eye', ...unlockedAreas().map(a => 'fam_' + a.id)];
       const base = incomeRate();
-      let best = null, bs = -1;
+      let best = null, bs = null;
       for (const id of ids) {
         const c = upCost(UP[id], S.up[id]);
-        const s = base > 0 ? (rateIf(id) / base - 1) / c : (id === 'fam_a1' ? 1 : 0);
-        if (s > bs) { bs = s; best = id; }
+        const sc = base.gt(0) ? rateIf(id).div(base).sub(1).div(c) : N(id === 'fam_a1' ? 1 : 0);
+        if (bs === null || sc.gt(bs)) { bs = sc; best = id; }
       }
-      if (!best || !buy(best)) break;
+      if (!best || !buy(best, Math.max(1, Math.floor(upMaxN(UP[best], S.up[best]) / 2)))) break;
     }
   }
   function act() {
-    if (!S.up.autodis) { for (const i of ITEMS) if (i.kind === 'raw' && inv(i.id) > 0 && !KINDS.some(k => k.in[i.id])) { dissolve(i.id, inv(i.id)); S.inv[i.id] = 0; } }
-    for (const a of AREAS) if (!S.unlocked[a.id] && a.unlock) { if (canUnlock(a.id)) unlock(a.id); else if (a.unlock.brute <= S.mana * BR) { S.mana -= a.unlock.brute; unlock(a.id); } }
-    for (const p of PROC) if (S.unlocked[p.area] && !procOn(p)) { const c = missingCost(p.in, 1); if (canMake(p.in) >= 1 || (c !== null && c <= S.mana * FR)) { if (canMake(p.in) < 1) fillMissing(p.in, 1); craft(p, 1); } }
-    for (const k of KINDS) if (S.unlocked[k.area] && !S.homs.some(h => h.k === k.id)) { const c = missingCost(k.in, 1); if (canMake(k.in) >= 1 || (c !== null && c <= S.mana * FR)) { if (canMake(k.in) < 1) fillMissing(k.in, 1); if (makeHom(k)) T.ev.push([k.id, VT - S.runAt]); } }
+    if (!S.up.autodis) { for (const i of ITEMS) if (i.kind === 'raw' && inv(i.id).gt(0) && !KINDS.some(k => k.in[i.id])) { dissolve(i.id, inv(i.id)); S.inv[i.id] = ZERO; } }
+    for (const a of AREAS) if (!S.unlocked[a.id] && a.unlock) { if (canUnlock(a.id)) unlock(a.id); else if (can(N(a.unlock.brute), BR)) { S.mana = S.mana.sub(a.unlock.brute); unlock(a.id); } }
+    for (const p of PROC) if (S.unlocked[p.area] && !procOn(p)) { const c = missingCost(p.in, 1); if (canMake(p.in) >= 1 || can(c, FR)) { if (canMake(p.in) < 1) fillMissing(p.in, 1); craft(p, 1); } }
+    for (const k of KINDS) if (S.unlocked[k.area] && !S.homs.some(h => h.k === k.id)) { const c = missingCost(k.in, 1); if (canMake(k.in) >= 1 || can(c, FR)) { if (canMake(k.in) < 1) fillMissing(k.in, 1); if (makeHom(k)) T.ev.push([k.id, VT - S.runAt]); } }
     if (featOpen('mission')) for (let rep = 0; rep < 5; rep++) for (const m of MIS) {
       if (!S.unlocked[m.area] || !misOpen(m)) continue;
-      if (!ready(m) && m.deliver) { const c = missingCost({ [m.deliver]: m.goal }, 1); if (c !== null && c <= S.mana * FR) fillMissing({ [m.deliver]: m.goal }, 1); }
-      if (ready(m)) { if (m.deliver) S.inv[m.deliver] -= m.goal; complete(m); }
-      else if (m.brute <= S.mana * BR) { S.mana -= m.brute; complete(m); T.brute++; }
+      if (!ready(m) && m.deliver) { const c = missingCost({ [m.deliver]: m.goal }, 1); if (can(c, FR)) fillMissing({ [m.deliver]: m.goal }, 1); }
+      if (ready(m)) { if (m.deliver) takeItem(m.deliver, m.goal); complete(m); }
+      else if (can(N(m.brute), BR)) { S.mana = S.mana.sub(m.brute); complete(m); T.brute++; }
     }
-    if (featOpen('req')) for (const p of PEOPLE) { const r = S.reqs[p.id]; if (!S.met[p.id] || !r || r.wait) continue; if (inv(r.id) >= r.n) deliverReq(p.id); else { const c = missingCost({ [r.id]: r.n }, 1); if (c !== null && c <= S.mana * 0.1 && fillMissing({ [r.id]: r.n }, 1)) deliverReq(p.id); } }
+    if (featOpen('req')) for (const p of PEOPLE) { const r = S.reqs[p.id]; if (!S.met[p.id] || !r || r.wait) continue; if (inv(r.id).gte(r.n)) deliverReq(p.id); else { const c = missingCost({ [r.id]: r.n }, 1); if (can(c, 0.1) && fillMissing({ [r.id]: r.n }, 1)) deliverReq(p.id); } }
     for (const h of S.homs) autoPicks(h);
     buyUps();
   }
@@ -83,20 +85,20 @@ await ev(`window.__E(${JSON.stringify(`(() => {
   window.simStep = (dt, tps, look) => {
     VT += dt * 1000;
     gainExp(EXP_SEC * dt);
-    for (const a of unlockedAreas()) { acc[a.id] = (acc[a.id] || 0) + famRate(a.id) * dt; if (acc[a.id] >= 1) { const k = Math.floor(acc[a.id]); acc[a.id] -= k; autoTaps(k, a.id); } }
+    for (const a of unlockedAreas()) { const r = famRate(a.id); if (r.gt(1e6)) { autoTaps(r.mul(dt), a.id); continue; } acc[a.id] = (acc[a.id] || 0) + r.num() * dt; if (acc[a.id] >= 1) { const k = Math.floor(acc[a.id]); acc[a.id] -= k; autoTaps(k, a.id); } }
     const early = VT - S.runAt < 30000; if (early) { tps = tps || 3; look = 5; }
     const nt = Math.round(tps * dt); for (let i = 0; i < nt; i++) tap();
     processAuto(); checkPeople(); refreshReqs(); checkJournal(); checkAch(); checkFeats(true);
     if (VT - lastAct >= look * 1000) { lastAct = VT; act(); }
   };
-  window.dbg = () => [Math.round((VT - S.runAt) / 1000), S.mana.toExponential(1), incomeRate().toExponential(1), MIS.filter(m => !misOpen(m)).map(m => m.id).join(','), Object.keys(S.unlocked).join(''), JSON.stringify(S.up), S.fame, S.st.reqDone, mult('mana').toFixed(1), mult('power').toFixed(1), mult('fam').toFixed(1), power().toExponential(1), manaMult().toExponential(1), S.homs.map(h => h.k + h.lv + JSON.stringify(h.rk)).join(' ')];
-  window.canStone = () => S.unlocked.a3 && missingCost(STONE_IN, 1) !== null && missingCost(STONE_IN, 1) <= S.mana;
-  window.snap = () => ({ t: (VT - S.runAt) / 3600000, mana: S.mana, total: S.st.totalMana, rate: incomeRate(), areas: Object.keys(S.unlocked).length,
-    mis: MIS.filter(m => !misOpen(m)).length, homs: S.homs.map(h => h.k + h.lv).join(' '), stones: stoneGain(), up: JSON.stringify(S.up) });
+  window.canStone = () => S.unlocked.a3 && can(missingCost(STONE_IN, 1), 1);
+  const big = x => fmtBig(N(x));
+  window.snap = () => ({ t: (VT - S.runAt) / 3600000, mana: big(S.mana), total: big(S.st.totalMana), rate: big(incomeRate()), areas: Object.keys(S.unlocked).length,
+    mis: MIS.filter(m => !misOpen(m)).length, homs: S.homs.map(h => h.k + h.lv).join(' '), stones: big(stoneGain()), up: JSON.stringify(S.up), bad: [S.mana, S.stones, S.skill, incomeRate()].some(x => !isFinite(x.e) || Number.isNaN(x.m)) });
   window.doPrestige = () => {
-    const before = S.stones; const g = prestige(); S.runAt = VT;
-    for (let n = 0; n < 5000; n++) { const c = PUS.filter(p => (p.max === undefined || pu(p.id) < p.max) && p.cost(pu(p.id)) <= S.stones).sort((a, b) => a.cost(pu(a.id)) - b.cost(pu(b.id)))[0]; if (!c) break; buyPu(c.id); }
-    return { g, pu: JSON.stringify(S.pu) };
+    const g = prestige(); S.runAt = VT;
+    for (let n = 0; n < 5000; n++) { const c = PUS.filter(p => (p.max === undefined || pu(p.id) < p.max) && S.stones.gte(p.cost(pu(p.id)))).sort((a, b) => a.cost(pu(a.id)) - b.cost(pu(b.id)))[0]; if (!c) break; buyPu(c.id); }
+    return { g: big(g), pu: JSON.stringify(S.pu) };
   };
   return 1;
 })()`)})`);
@@ -119,7 +121,7 @@ for (let run = 1; run <= RUNS; run++) {
   console.log(`\n${run}周目: ${done ? '周回できるまで ' + fmtH(s.t) : '72時間で周回できず'}`);
   console.log(`  里山 ${marks.a2 ? fmtH(marks.a2) : '-'}　鉱山 ${marks.a3 ? fmtH(marks.a3) : '-'}　ミッション ${s.mis}/${35}（押し通し ${ev2.b}）`);
   console.log(`  相棒: ${s.homs}　生まれた時刻: ${ev2.e || 'なし'}`);
-  console.log(`  稼ぐ力 ${Number(s.rate).toExponential(2)}/秒　累計 ${Number(s.total).toExponential(2)}　賢者の石 +${s.stones}`);
+  console.log(`  稼ぐ力 ${s.rate}/秒　累計 ${s.total}　賢者の石 +${s.stones}${s.bad ? '　数が壊れた' : ''}`);
   if (!done) break;
   const p = await ev('doPrestige()');
   console.log(`  周回: 石 +${p.g}　石の強化 ${p.pu}`);

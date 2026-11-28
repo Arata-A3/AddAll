@@ -492,9 +492,79 @@ details.help[open] summary { margin-bottom: 4px; }
 (() => {
 'use strict';
 
+/* ===================== 大きな数 ===================== */
+// 1e308 を超えても扱える数。m（仮数。絶対値が1以上10未満）× 10^e。e も普通の数なので、およそ 10^(1e308) まで扱える
+class Big {
+  constructor(m, e) { this.m = m; this.e = e; }
+  add(b) {
+    b = N(b);
+    if (this.m === 0) return b;
+    if (b.m === 0) return this;
+    const d = this.e - b.e;
+    if (d > 16) return this;
+    if (d < -16) return b;
+    return d >= 0 ? mk(this.m + b.m * 10 ** -d, this.e) : mk(this.m * 10 ** d + b.m, b.e);
+  }
+  sub(b) { return this.add(N(b).neg()); }
+  neg() { return new Big(-this.m, this.e); }
+  mul(b) { b = N(b); return mk(this.m * b.m, this.e + b.e); }
+  div(b) { b = N(b); return mk(this.m / b.m, this.e - b.e); }
+  // 正の数だけ。p は普通の数
+  pow(p) { if (this.m <= 0) return p === 0 ? ONE : ZERO; return fromLog(this.log10() * p); }
+  log10() { return this.m > 0 ? Math.log10(this.m) + this.e : -Infinity; }
+  cmp(b) {
+    b = N(b);
+    const sa = Math.sign(this.m), sb = Math.sign(b.m);
+    if (sa !== sb) return sa > sb ? 1 : -1;
+    if (sa === 0) return 0;
+    if (this.e !== b.e) return this.e > b.e ? sa : -sa;
+    return this.m > b.m ? 1 : this.m < b.m ? -1 : 0;
+  }
+  gt(b) { return this.cmp(b) > 0; }
+  gte(b) { return this.cmp(b) >= 0; }
+  lt(b) { return this.cmp(b) < 0; }
+  lte(b) { return this.cmp(b) <= 0; }
+  max(b) { b = N(b); return this.gte(b) ? this : b; }
+  min(b) { b = N(b); return this.lte(b) ? this : b; }
+  floor() { return this.e >= 16 ? this : N(Math.floor(this.num())); }
+  ceil() { return this.e >= 16 ? this : N(Math.ceil(this.num())); }
+  // 普通の数に戻す（大きすぎれば Infinity）
+  num() { if (this.m === 0) return 0; if (this.e > 308) return this.m > 0 ? Infinity : -Infinity; if (this.e < -323) return 0; return this.e > 300 ? this.m * 1e300 * 10 ** (this.e - 300) : this.m * 10 ** this.e; }
+  valueOf() { return this.num(); }
+  // 保存: 普通の数で表せるうちは数のまま（前の版のセーブと同じ形）、それより大きければ文字列
+  toJSON() { return Math.abs(this.e) < 300 ? this.num() : this.m + 'e' + this.e; }
+  toString() { return String(this.toJSON()); }
+}
+function mk(m, e) {
+  if (m === 0 || Number.isNaN(m) || Number.isNaN(e)) return ZERO;
+  if (!isFinite(m) || !isFinite(e)) return new Big(m < 0 ? -1 : 1, Infinity);
+  const k = Math.floor(Math.log10(Math.abs(m)));
+  if (k !== 0) { m = Math.abs(k) > 300 ? m / 10 ** (k / 2) / 10 ** (k - k / 2) : m / 10 ** k; e += k; }
+  if (Math.abs(m) >= 10) { m /= 10; e += 1; } else if (Math.abs(m) < 1) { m *= 10; e -= 1; }
+  return new Big(m, e);
+}
+const fromLog = L => L === -Infinity ? ZERO : !isFinite(L) ? new Big(1, Infinity) : mk(10 ** (L - Math.floor(L)), Math.floor(L));
+const ZERO = Object.freeze(new Big(0, 0)), ONE = Object.freeze(new Big(1, 0));
+function N(x) {
+  if (x instanceof Big) return x;
+  if (typeof x === 'number') return x === 0 ? ZERO : mk(x, 0);
+  if (typeof x === 'string') {
+    const v = Number(x);
+    if (isFinite(v)) return v === 0 ? ZERO : mk(v, 0);
+    const i = x.indexOf('e');
+    if (i > 0) { const m = Number(x.slice(0, i)), e = Number(x.slice(i + 1)); if (isFinite(m) && isFinite(e)) return mk(m, e); }
+    return v === Infinity ? new Big(1, Infinity) : ZERO;
+  }
+  if (x && typeof x === 'object' && typeof x.m === 'number' && typeof x.e === 'number') return mk(x.m, x.e);
+  return ZERO;
+}
+// a / b を 0〜1 に収めた割合
+const ratio = (a, b) => { const r = N(a).div(b).num(); return Math.max(0, Math.min(1, r)); };
+
 /* ===================== データ ===================== */
 // 版と変更の記録（新しいものを先頭に）
 const VERSIONS = [
+  { v: '2.4', date: '2026-11-29', changes: ['数字の上限をなくしました。1e308 を超えても動き、指数が100万を超えると e1.23e45 の形で表示します', '「買えるだけ」が何千レベルでも一度に買えるように（ボタンに上がるレベル数を表示）', '精錬のボタンを押しても何も起きなかった不具合を直しました'] },
   { v: '2.3', date: '2026-11-28', changes: ['相棒の育て方を「道」だけにしました。能力と技能はなくなり、前のセーブの技能は同じ効果の道のランクに引き継ぎました', '選ぶのは Lv5・10・15・20 の節目だけ。道のランクが1つ上がるごとに効果が大きく伸び、ランクは周回しても残ります', '相棒は時間とともにゆっくり育つように（使い魔の速さで急に上がらない）。レベルが上がるたびに道の効果も少しずつ強くなります', '採取の画面に、連れている相棒のレベル・次の節目・道の効果を表示', '研究と挑戦の周回をなくしました', 'タブを整理: 依頼を「町」に（町の人とミッションを1画面に）、図鑑と古いノートを工房の中へ、実績を強化の中へ'] },
   { v: '2.2', date: '2026-11-25', changes: ['ホムンクルスの育て方を作り直しました。Lv5・10・15・20 で「道」を選び、ほかのレベルアップでは技能を覚えるか伸ばします', '同じ道を4段進めると「極み」で効果が倍。道は周回で選び直せ、覚えた技能は残ります', '技能を4つ追加（大当たり・早熟・器・夜なべ）。すべて S+ で「完璧」、その先は ★ で伸びます', 'ホムンクルスは1種類1人に。前のセーブの同じ種類の子は1人にまとめました', 'よどみをなくしました'] },
   { v: '2.1', date: '2026-11-25', changes: ['ホムンクルスに絵が付きました。名前もペブリナ・スプラン・ミスティア・プリムラ・コパード・モナイトに変わりました', '採取の画面に相棒が1人いて、採取すると笑います。放っておくと眠ります（相棒の画面の「採取に連れていく」で選べます）', 'プリムラは月見草と樹液、コパードは銅鉱石と石炭から生まれるようになりました'] },
@@ -641,13 +711,13 @@ const TRAIT_ROLE = { power: 'mason', fam: 'keeper', luck: 'seeker', mana: 'schol
 const roleRank = (h, role) => (h.rk && h.rk[role] !== undefined ? h.rk[role] : -1);
 // レベルの効き: Lv1 で半分、Lv20 で全部
 const lvF = lv => 0.5 + 0.5 * Math.min(lv, LV_MAX) / LV_MAX;
-const roleOneAt = (role, r, lv) => ROLES[role].add ? ROLES[role].add * rankV(r) * lvF(lv) : 1.25 ** (rankV(r) * lvF(lv));
+const roleOneAt = (role, r, lv) => ROLES[role].add ? ROLES[role].add * rankV(r) * lvF(lv) : N(1.25).pow(rankV(r) * lvF(lv));
 const roleOne = (h, role) => roleOneAt(role, roleRank(h, role), h.lv);
-const roleMult = role => S.homs.reduce((a, h) => a * roleOne(h, role), 1);
+const roleMult = role => S.homs.reduce((a, h) => a.mul(roleOne(h, role)), ONE);
 const roleAdd = role => S.homs.reduce((a, h) => a + roleOne(h, role), 0);
 
 const RW_NAME = { power: '採取力', mana: 'マナ', fam: '使い魔の速さ', skill: '熟練の伸び' };
-const inv = id => S.inv[id] || 0;
+const inv = id => N(S.inv[id]);
 const areaReg = a => rawOf(a).filter(i => S.reg[i.id]).length;
 const MIS = [
   // 町はずれの河川敷
@@ -696,25 +766,37 @@ const MS = [10, 25, 50, 100];
 const msCount = l => MS.filter(m => l >= m).length + (l >= 150 ? Math.floor((l - 100) / 50) : 0);
 const msNext = l => MS.find(m => l < m) ?? 100 + 50 * (Math.floor((l - 100) / 50) + 1);
 const msPrev = l => l >= 100 ? 100 + 50 * Math.floor((l - 100) / 50) : [0, ...MS].filter(m => l >= m).pop();
-const toolBase = l => (1 + l) * 2 ** msCount(l);
-const famBase = l => l * 0.5 * 2 ** msCount(l);
-const furnaceMult = l => 1.1 ** l * 2 ** msCount(l);
+const toolBase = l => N(2).pow(msCount(l)).mul(1 + l);
+const famBase = l => N(2).pow(msCount(l)).mul(l * 0.5);
+const furnaceMult = l => N(1.1).pow(l).mul(N(2).pow(msCount(l)));
 const eyeLv = l => l + 5 * msCount(l);
 const UPS = [
   { id: 'tool', name: '採取の腕前', info: '1回の採取で手に入る素材の基本数が増えます。',
-    eff: l => `基本 ${fmt(toolBase(l))} 個`, cost: l => 15 * 1.45 ** l, msText: '基本の数 ×2' },
+    eff: l => `基本 ${fmt(toolBase(l))} 個`, c0: 15, cr: 1.45, msText: '基本の数 ×2' },
   ...[['a1', 40], ['a2', 4000], ['a3', 4e6]].map(([a, c0]) => ({
     id: 'fam_' + a, area: a, name: `使い魔（${AREA[a].name}）`, info: `${AREA[a].name}で自動で採取してくれます。ほかの採取地にいる間も、画面を閉じている間も働きます（最大8時間ぶん）。`,
-    eff: l => `${fmtD(famBase(l) * famMulti())} 回/秒`, cost: l => c0 * 1.55 ** l, msText: '採取の回数 ×2' })),
+    eff: l => `${fmtD(famBase(l).mul(famMulti()))} 回/秒`, c0, cr: 1.55, msText: '採取の回数 ×2' })),
   { id: 'furnace', name: '分解炉', info: '分解で得られるマナが増えます。生成に必要なマナも同じだけ増えます。',
-    eff: l => `マナ ${fmtX(furnaceMult(l))}`, cost: l => 120 * 1.75 ** l, msText: 'マナ ×2' },
+    eff: l => `マナ ${fmtX(furnaceMult(l))}`, c0: 120, cr: 1.75, msText: 'マナ ×2' },
   { id: 'eye', name: '目利き', info: '珍しい素材ほど、追加で多く手に入ります。ありふれた素材の数は変わりません。',
-    eff: l => RARITY.slice(1).map((n, i) => `${n} ${fmtX(eyeF(eyeLv(l) + roleAdd('seeker')) ** (i + 1))}`).join('　'), cost: l => 250 * 2.1 ** l, long: true, msText: '目利き +5' },
+    eff: l => RARITY.slice(1).map((n, i) => `${n} ${fmtX(N(eyeF(eyeLv(l) + roleAdd('seeker'))).pow(i + 1))}`).join('　'), c0: 250, cr: 2.1, long: true, msText: '目利き +5' },
   { id: 'autodis', name: '自動分解装置', once: true, info: '採取した素材を、その場でマナに変えます。採取画面でオン・オフできます。',
-    eff: l => l ? '設置済み' : '未設置', cost: () => 300 },
+    eff: l => l ? '設置済み' : '未設置', c0: 300, cr: 1 },
 ];
 const UP = Object.fromEntries(UPS.map(u => [u.id, u]));
-const upCost = (u, l) => u.cost(l);
+// 費用は c0 × cr^レベル（大きな数）
+const upCost = (u, l) => N(u.cr).pow(l).mul(u.c0);
+// l から k レベル分の費用の合計
+const upCostN = (u, l, k) => u.cr === 1 ? N(u.c0).mul(k) : upCost(u, l).mul(N(u.cr).pow(k).sub(1)).div(u.cr - 1);
+// いまのマナで買えるレベル数
+function upMaxN(u, l) {
+  if (u.once) return l >= 1 || S.mana.lt(upCost(u, l)) ? 0 : 1;
+  if (S.mana.lt(upCost(u, l))) return 0;
+  let k = Math.floor((S.mana.mul(u.cr - 1).div(upCost(u, l)).add(1)).log10() / Math.log10(u.cr));
+  k = Math.max(1, k);
+  while (k > 1 && upCostN(u, l, k).gt(S.mana)) k--;
+  return k;
+}
 
 /* --- 古いノート（物語） --- */
 const JOURNAL = [
@@ -777,7 +859,7 @@ function checkFeats(silent) {
   for (const x of FEATS) {
     if (S.open[x.id]) continue;
     const [a, b] = x.p();
-    if (a < b) continue;
+    if (N(a).lt(b)) continue;
     S.open[x.id] = true;
     if (silent) continue;
     S.newTab[x.tab || x.sub] = true;
@@ -794,33 +876,33 @@ function nextGoal() {
     if (rd) return { text: `ミッション「${rd.name}」を受け取れます`, r: 1, tab: 'mission', ok: true };
   }
   const x = FEATS.find(q => !S.open[q.id]);
-  if (x && x.id !== 'stone') { const [a, b] = x.p(); return { text: `次に開く「${x.name}」: ${x.hint}`, r: a / b, tab: 'gather' }; }
+  if (x && x.id !== 'stone') { const [a, b] = x.p(); return { text: `次に開く「${x.name}」: ${x.hint}`, r: ratio(a, b), tab: 'gather' }; }
   const na = AREAS.find(a => !S.unlocked[a.id]);
   if (na && featOpen('mission')) {
     const u = na.unlock, d = missionDoneIn(u.area);
     if (d >= u.n) return { text: `「${na.name}」へ行けます（採取の画面で解放）`, r: 1, tab: 'gather', ok: true };
     const rest = MIS.filter(m => m.area === u.area && misOpen(m) && S.unlocked[m.area])
-      .map(m => ({ m, r: Math.min(1, (m.deliver ? inv(m.deliver) : m.prog()) / m.goal) })).sort((p, q) => q.r - p.r)[0];
+      .map(m => ({ m, r: ratio(m.deliver ? inv(m.deliver) : m.prog(), m.goal) })).sort((p, q) => q.r - p.r)[0];
     return { text: `「${na.name}」まで ミッションあと${u.n - d}個${rest ? `（近いもの: ${rest.m.name}）` : ''}`, r: d / u.n, tab: 'mission' };
   }
   if (featOpen('mission')) {
     const best = MIS.filter(m => misOpen(m) && S.unlocked[m.area])
-      .map(m => ({ m, r: Math.min(1, (m.deliver ? inv(m.deliver) : m.prog()) / m.goal) })).sort((p, q) => q.r - p.r)[0];
+      .map(m => ({ m, r: ratio(m.deliver ? inv(m.deliver) : m.prog(), m.goal) })).sort((p, q) => q.r - p.r)[0];
     if (best && (S.unlocked.a3 ? best.r > 0.3 : true)) return { text: `ミッション「${best.m.name}」: ${best.m.text}`, r: best.r, tab: 'mission' };
   }
-  if (featOpen('stone')) return { text: '賢者の石を錬成して周回する（強化 → 賢者の石）', r: Math.min(1, stoneGain() / 10), tab: 'up' };
+  if (featOpen('stone')) return { text: '賢者の石を錬成して周回する（強化 → 賢者の石）', r: ratio(stoneGain(), 10), tab: 'up' };
   return { text: '採取を続けよう', r: 0, tab: 'gather' };
 }
 
 /* ===================== 状態 ===================== */
 const fresh = () => ({
-  v: 6, mana: 0, skill: 0, fame: 0,
-  run: 1, mc: {}, stones: 0, pu: {}, journal: {}, jread: {}, pref: { num: 'ja' }, open: {}, newTab: {}, life: { totalMana: 0, prestiges: 0, bestStones: 0, mazeBest: 0 },
+  v: 6, mana: ZERO, skill: ZERO, fame: 0,
+  run: 1, mc: {}, stones: ZERO, pu: {}, journal: {}, jread: {}, pref: { num: 'ja' }, open: {}, newTab: {}, life: { totalMana: ZERO, prestiges: 0, bestStones: ZERO, mazeBest: 0, taps: ZERO },
   area: 'a1', unlocked: { a1: true },
   inv: {}, reg: {}, col: {}, dis: {}, ref: {},
   homs: [], homSeq: 1,
   reqs: {}, bond: {}, met: {}, scn: {},
-  st: { manual: 0, auto: 0, totalMana: 0, areaTaps: {}, crafted: {}, homsMade: 0, fusions: 0, reqDone: 0 },
+  st: { manual: 0, auto: 0, totalMana: ZERO, areaTaps: {}, crafted: {}, homsMade: 0, fusions: 0, reqDone: 0 },
   up: { tool: 0, fam_a1: 0, fam_a2: 0, fam_a3: 0, furnace: 0, eye: 0, autodis: 0 },
   autoDis: false, done: {}, savedAt: 0, created: Date.now(),
   runAt: Date.now(), curve: [], prevCurve: [],
@@ -830,7 +912,7 @@ function normalize(o) {
   if (!o || typeof o !== 'object') return f;
   for (const k in f) {
     if (o[k] === undefined || o[k] === null) continue;
-    if (f[k] && typeof f[k] === 'object' && !Array.isArray(f[k])) {
+    if (f[k] && typeof f[k] === 'object' && !Array.isArray(f[k]) && !(f[k] instanceof Big)) {
       f[k] = Object.assign(f[k], o[k]);
       if (k === 'st') for (const kk of ['areaTaps', 'crafted']) f.st[kk] = Object.assign({}, o.st[kk] || {});
     } else f[k] = o[k];
@@ -843,7 +925,7 @@ function normalize(o) {
   for (const k of ['curve', 'prevCurve']) if (!Array.isArray(f[k])) f[k] = [];
   if (!(f.runAt > 0)) f.runAt = Date.now();
   // 実績のための通算の記録がなかった頃のセーブは、この周の記録で補う
-  if (!f.life.taps) f.life.taps = (f.st.manual || 0) + (f.st.auto || 0);
+  if (!(N(f.life.taps).gt(0))) f.life.taps = (f.st.manual || 0) + (f.st.auto || 0);
   if (!f.life.crafts) f.life.crafts = Object.values(f.st.crafted || {}).reduce((a, b) => a + (b || 0), 0);
   if (!f.life.reqs) f.life.reqs = f.st.reqDone || 0;
   delete f.party;
@@ -874,7 +956,7 @@ function normalize(o) {
   if (f.up.familiar !== undefined) { if (!f.up.fam_a1) f.up.fam_a1 = f.up.familiar; delete f.up.familiar; }
   // 探索の回数を記録していなかった頃のセーブは、裏山の探索を累計の採取回数で補う
   if (!f.st.areaTaps.a1) f.st.areaTaps.a1 = (f.st.manual || 0) + (f.st.auto || 0) - (f.st.areaTaps.a2 || 0) - (f.st.areaTaps.a3 || 0);
-  for (const i of ITEMS) if ((f.inv[i.id] || 0) > 0 || (f.col[i.id] || 0) > 0 || (f.st.crafted[i.id] || 0) > 0) f.reg[i.id] = true;
+  for (const i of ITEMS) if (N(f.inv[i.id]).gt(0) || N(f.col[i.id]).gt(0) || (f.st.crafted[i.id] || 0) > 0) f.reg[i.id] = true;
   // 3枠の依頼だった頃のセーブは捨てて、町の人ごとの頼みごとに作り直す
   if (!f.reqs || typeof f.reqs !== 'object' || Array.isArray(o.reqs)) f.reqs = {};
   for (const k in f.reqs) { const r = f.reqs[k]; if (!PERSON[k] || !r || (!r.wait && !ITEM[r.id])) delete f.reqs[k]; }
@@ -891,12 +973,21 @@ function normalize(o) {
   // ミッションの達成回数（周回をまたいで残る）を、それまでの達成済みから作る
   if ((o.v || 1) < 4) {
     f.mc = {}; for (const id in f.done) if (f.done[id]) f.mc[id] = 1;
-    f.life.totalMana = Math.max(f.life.totalMana, f.st.totalMana || 0);
+    f.life.totalMana = N(f.life.totalMana).max(N(f.st.totalMana));
     delete f.autoCraft;
   }
   delete f.tools; delete f.eq; delete f.toolSeq;
   // 少しずつ開く仕組みがなかった頃のセーブは、条件を満たしている機能を黙って開く
   if ((o.v || 1) < 6) f._migrateOpen = true;
+  // 大きな数で持つもの（保存では数か文字列）
+  for (const k of ['mana', 'skill', 'stones']) f[k] = N(f[k]);
+  f.st.totalMana = N(f.st.totalMana);
+  for (const k of ['totalMana', 'taps', 'bestStones']) f.life[k] = N(f.life[k]);
+  for (const k of ['inv', 'col', 'dis']) { const x = f[k] && typeof f[k] === 'object' ? f[k] : {}; f[k] = {}; for (const id in x) f[k][id] = N(x[id]); }
+  for (const k in f.reqs) if (f.reqs[k].rw !== undefined) f.reqs[k].rw = N(f.reqs[k].rw);
+  for (const k of ['curve', 'prevCurve']) f[k] = f[k].map(N);
+  for (const k in f.st.areaTaps) f.st.areaTaps[k] = Math.min(1e300, Number(f.st.areaTaps[k]) || 0);
+  f.st.auto = Math.min(1e300, Number(f.st.auto) || 0);
   f.v = 6;
   return f;
 }
@@ -905,7 +996,7 @@ const ui = { help: {}, tab: 'gather', gArea: 'a1', labView: 'dg', labArea: 'a1',
 
 /* ===================== 数式 ===================== */
 const regCount = () => ITEMS.filter(i => S.reg[i.id]).length;
-function mult(type) { let x = 1; for (const m of MIS) if (m.rw[0] === type && S.mc[m.id]) x *= m.rw[1] ** S.mc[m.id]; return x; }
+function mult(type) { let x = ONE; for (const m of MIS) if (m.rw[0] === type && S.mc[m.id]) x = x.mul(N(m.rw[1]).pow(S.mc[m.id])); return x; }
 const misOpen = m => (S.mc[m.id] || 0) < S.run;
 const misBehind = m => S.run - (S.mc[m.id] || 0);
 const pu = id => S.pu[id] || 0;
@@ -921,14 +1012,15 @@ const isUltimate = h => KIND_ROLES[h.k].every(r => roleRank(h, r) >= RANK_MAX);
 const maxHomLv = () => S.homs.reduce((a, h) => Math.max(a, h.lv), 0);
 const maxRank = () => S.homs.reduce((a, h) => Math.max(a, ...KIND_ROLES[h.k].map(r => roleRank(h, r))), 0);
 const fameMult = () => 1 + 0.03 * S.fame;
-const skillMult = () => 1 + S.skill * 0.004;
-const skillGain = () => mult('skill') * roleMult('artisan') * boost('skill');
-const power = () => toolBase(S.up.tool) * skillMult() * mult('power') * 1.5 ** pu('power') * roleMult('mason') * boost('power');
+const skillMult = () => S.skill.mul(0.004).add(1);
+const skillGain = () => mult('skill').mul(roleMult('artisan')).mul(boost('skill'));
+const puMult = id => N(1.5).pow(pu(id));
+const power = () => toolBase(S.up.tool).mul(skillMult()).mul(mult('power')).mul(puMult('power')).mul(roleMult('mason')).mul(boost('power'));
 const famLv = a => S.up['fam_' + a] || 0;
-const famMulti = () => mult('fam') * 1.5 ** pu('fam') * roleMult('keeper') * boost('fam');
-const famRate = (a = S.area) => famBase(famLv(a)) * famMulti();
-const famTotal = () => unlockedAreas().reduce((s, a) => s + famRate(a.id), 0);
-const manaMult = () => furnaceMult(S.up.furnace) * mult('mana') * 1.5 ** pu('mana') * roleMult('scholar') * fameMult() * boost('mana');
+const famMulti = () => mult('fam').mul(puMult('fam')).mul(roleMult('keeper')).mul(boost('fam'));
+const famRate = (a = S.area) => famBase(famLv(a)).mul(famMulti());
+const famTotal = () => unlockedAreas().reduce((s, a) => s.add(famRate(a.id)), ZERO);
+const manaMult = () => furnaceMult(S.up.furnace).mul(mult('mana')).mul(puMult('mana')).mul(roleMult('scholar')).mul(fameMult()).mul(boost('mana'));
 // 精錬は20段階。1段階ごとに品質+5%、100%で「完璧」（価値2.5倍）
 const REF_MAX = 20;
 const refSteps = id => Math.min(REF_MAX, S.ref[id] || 0);
@@ -936,13 +1028,15 @@ const qOf = id => refSteps(id) / REF_MAX;
 const perfect = id => refSteps(id) >= REF_MAX;
 const valMult = id => perfect(id) ? 2.5 : 1 + qOf(id);
 const baseVal = id => ITEM[id].v * valMult(id);
-const unitMana = id => baseVal(id) * manaMult();
+const unitMana = id => manaMult().mul(baseVal(id));
 const eyeF = (eye = eyeLv(S.up.eye) + roleAdd('seeker')) => 1 + 0.1 * eye;
 const autoDisOn = () => S.up.autodis > 0 && S.autoDis;
 
 const refineCost = id => Math.ceil(10 * 1.3 ** refSteps(id));
 const procOn = p => (S.st.crafted[p.id] || 0) > 0 && S.unlocked[p.area];
-const exploreMult = () => roleMult('explorer') * 2 ** pu('explore') * boost('explore');
+const exploreMult = () => roleMult('explorer').mul(N(2).pow(pu('explore'))).mul(boost('explore'));
+// 探索の回数は素材が出る深さ（最大8000）と比べるだけなので、普通の数で持つ（大きくなりすぎないように止める）
+const addDepth = (a, x) => { S.st.areaTaps[a] = Math.min(1e300, (S.st.areaTaps[a] || 0) + N(x).num()); };
 function avgValue(a = S.area) {
   const f = eyeF(); const raws = availOf(a);
   const tot = raws.reduce((s, i) => s + i.w, 0);
@@ -950,7 +1044,7 @@ function avgValue(a = S.area) {
 }
 const unlockedAreas = () => AREAS.filter(a => S.unlocked[a.id]);
 // 稼ぐ力: 使い魔が採取したものをすべて分解したときの、1秒あたりのマナ
-const incomeRate = () => unlockedAreas().reduce((s, a) => s + famRate(a.id) * avgValue(a.id), 0) * power() * manaMult();
+const incomeRate = () => unlockedAreas().reduce((s, a) => s.add(famRate(a.id).mul(avgValue(a.id))), ZERO).mul(power()).mul(manaMult());
 // その強化を1つ買ったときの稼ぐ力
 function rateIf(id) { const l = S.up[id]; S.up[id] = l + 1; try { return incomeRate(); } finally { S.up[id] = l; } }
 // 周回ごとの稼ぐ力の記録（2分ごと、最大48時間ぶん）。前の周の同じ時点と比べるのに使う
@@ -959,14 +1053,14 @@ const curveIdx = () => Math.floor(Math.max(0, Date.now() - S.runAt) / CURVE_STEP
 function recordCurve() {
   const i = curveIdx();
   if (S.curve.length > i || S.curve.length >= CURVE_MAX) return;
-  const r = Number(incomeRate().toPrecision(3));
+  const x = incomeRate(), r = x.m === 0 ? ZERO : mk(Number(x.m.toPrecision(3)), x.e);
   while (S.curve.length <= i && S.curve.length < CURVE_MAX) S.curve.push(r);
 }
 function prevRatio() {
   const pc = S.prevCurve;
   if (!pc || !pc.length) return null;
-  const p = pc[Math.min(curveIdx(), pc.length - 1)], now = incomeRate();
-  return p > 0 && now > 0 ? now / p : null;
+  const p = N(pc[Math.min(curveIdx(), pc.length - 1)]), now = incomeRate();
+  return p.gt(0) && now.gt(0) ? now.div(p) : null;
 }
 const missionDoneIn = a => MIS.filter(m => m.area === a && S.done[m.id]).length;
 
@@ -977,7 +1071,18 @@ const EN_UNITS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'D
 const sig3 = m => m < 10 ? (Math.floor(m * 100) / 100).toFixed(2) : m < 100 ? (Math.floor(m * 10) / 10).toFixed(1) : String(Math.floor(m));
 const sci = n => { const e = Math.floor(Math.log10(n)); let m = n / 10 ** e; if (m >= 10) { m /= 10; } return (Math.floor(m * 100) / 100).toFixed(2) + 'e' + e; };
 const numMode = () => (S && S.pref && S.pref.num) || 'ja';
+// 1e300 を超える数は、どの表記でも指数で書く。指数が100万を超えたら、指数そのものも指数で書く（e1.23e45）
+function fmtBig(b) {
+  if (b.e < 1e6) return (Math.floor(b.m * 100) / 100).toFixed(2) + 'e' + b.e.toLocaleString('en-US').replace(/,/g, '');
+  return 'e' + sci(b.log10());
+}
 function fmt(n) {
+  if (n instanceof Big) {
+    if (!isFinite(n.e)) return '∞';
+    if (n.m < 0) return '-' + fmt(n.neg());
+    if (n.e >= 300) return fmtBig(n);
+    n = n.num();
+  }
   if (!isFinite(n)) return '∞';
   if (n < 0) return '-' + fmt(-n);
   const mode = numMode();
@@ -995,42 +1100,48 @@ function fmt(n) {
   const s = m < 10 ? (Math.floor(m * 100) / 100).toFixed(2) : m < 100 ? (Math.floor(m * 10) / 10).toFixed(1) : String(Math.floor(m));
   return s + UNITS[i];
 }
-function fmtD(n) { return n < 100 ? (Math.round(n * 10) / 10).toString() : fmt(n); }
-function fmtX(x) { return '×' + (x < 100 ? x.toFixed(2) : fmt(x)); }
+function fmtD(n) { n = N(n); return n.lt(100) ? (Math.round(n.num() * 10) / 10).toString() : fmt(n); }
+function fmtX(x) { x = N(x); return '×' + (x.lt(100) ? x.num().toFixed(2) : fmt(x)); }
 const fmtQ = q => (Math.floor(q * 1000) / 10).toFixed(1) + '%';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const nameOf = id => S.reg[id] || inv(id) > 0 || (S.col[id] || 0) > 0 ? ITEM[id].name : '？？？';
+const nameOf = id => S.reg[id] || inv(id).gt(0) || N(S.col[id]).gt(0) ? ITEM[id].name : '？？？';
 
 /* ===================== ゲーム処理 ===================== */
-function addMana(x) { S.mana += x; S.st.totalMana += x; S.life.totalMana += x; }
+function addMana(x) { S.mana = S.mana.add(x); S.st.totalMana = S.st.totalMana.add(x); S.life.totalMana = S.life.totalMana.add(x); }
 // 一度手に入れたものは自動で図鑑に登録する
 function register(id) { if (!S.reg[id]) { S.reg[id] = true; const m = ITEM[id]; celebrate('新発見', m.name, `${m.kind === 'proc' ? '加工品' : RARITY[m.r]}・図鑑に登録しました`, RC(m.r)); } }
-function addItem(id, c) { S.inv[id] = inv(id) + c; if (c > 0) register(id); }
+function addItem(id, c) { c = N(c); S.inv[id] = inv(id).add(c); if (c.gt(0)) register(id); }
 function dissolve(id, c) {
-  if (c <= 0) return 0;
-  const gain = c * unitMana(id);
+  c = N(c);
+  if (c.lte(0)) return ZERO;
+  const gain = c.mul(unitMana(id));
   addMana(gain);
-  S.dis[id] = (S.dis[id] || 0) + c;
+  S.dis[id] = N(S.dis[id]).add(c);
   register(id);
   return gain;
 }
+// n 回ぶんの素材を重みに従って配る。got には大きな数で足していく
 function roll(n, raws, wfn, got) {
+  n = N(n);
   const W = raws.map(wfn);
   const tot = W.reduce((a, b) => a + b, 0);
-  if (tot <= 0 || n <= 0) return;
-  if (n <= 40) {
-    const k = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+  if (tot <= 0 || n.lte(0)) return;
+  const put = (id, c) => { got[id] = N(got[id]).add(c); };
+  if (n.lte(40)) {
+    const x = n.num(), k = Math.floor(x) + (Math.random() < x % 1 ? 1 : 0);
     for (let j = 0; j < k; j++) {
       let r = Math.random() * tot, i = 0;
       r -= W[0];
       while (r >= 0 && i < W.length - 1) { i++; r -= W[i]; }
-      got[raws[i].id] = (got[raws[i].id] || 0) + 1;
+      put(raws[i].id, 1);
     }
   } else {
     raws.forEach((m, i) => {
-      const e = n * W[i] / tot;
-      const c = Math.floor(e) + (Math.random() < e % 1 ? 1 : 0);
-      if (c > 0) got[m.id] = (got[m.id] || 0) + c;
+      if (W[i] <= 0) return;
+      const e = n.mul(W[i] / tot);
+      if (e.gte(1e15)) { put(m.id, e.floor()); return; }
+      const x = e.num(), c = Math.floor(x) + (Math.random() < x % 1 ? 1 : 0);
+      if (c > 0) put(m.id, c);
     });
   }
 }
@@ -1042,11 +1153,11 @@ function gather(n, a = S.area) {
   roll(n, raws, i => i.w, got);
   if (f > 1) {
     const extra = raws.reduce((a, i) => a + i.w * (f ** i.r - 1), 0);
-    roll(n * extra / tot, raws, i => i.w * (f ** i.r - 1), got);
+    roll(N(n).mul(extra / tot), raws, i => i.w * (f ** i.r - 1), got);
   }
   for (const id in got) {
     const c = got[id];
-    S.col[id] = (S.col[id] || 0) + c;
+    S.col[id] = N(S.col[id]).add(c);
     // 自動分解がオンなら、手持ちに入れずにその場でマナにする（表示が増えたり減ったりしないように）
     if (autoDisOn()) dissolve(id, c); else addItem(id, c);
   }
@@ -1058,15 +1169,16 @@ function processAuto() {
   for (const i of ITEMS) {
     if (i.kind !== 'raw') continue;
     const c = inv(i.id);
-    if (c > 0) { dissolve(i.id, c); S.inv[i.id] = 0; }
+    if (c.gt(0)) { dissolve(i.id, c); S.inv[i.id] = ZERO; }
   }
 }
 function autoTaps(k, a) {
-  S.st.auto += k;
-  S.st.areaTaps[a] = (S.st.areaTaps[a] || 0) + k * exploreMult();
-  S.skill += 0.1 * k * skillGain();
-  S.life.taps = (S.life.taps || 0) + k;
-  return gather(power() * k, a);
+  k = N(k);
+  S.st.auto = Math.min(1e300, S.st.auto + k.num());
+  addDepth(a, k.mul(exploreMult()));
+  S.skill = S.skill.add(k.mul(skillGain()).mul(0.1));
+  S.life.taps = S.life.taps.add(k);
+  return gather(power().mul(k), a);
 }
 function offline(sec) {
   const q = fxQuiet; fxQuiet = true;
@@ -1075,39 +1187,40 @@ function offline(sec) {
 function offlineRun(sec) {
   sec = Math.min(sec, OFFLINE_CAP);
   const before = S.mana;
-  let taps = 0;
-  for (const a of unlockedAreas()) { const t = famRate(a.id) * sec; if (t >= 1) { autoTaps(t, a.id); taps += t; } }
+  let taps = ZERO;
+  for (const a of unlockedAreas()) { const t = famRate(a.id).mul(sec); if (t.gte(1)) { autoTaps(t, a.id); taps = taps.add(t); } }
   gainExp(EXP_SEC * sec, true);
-  if (taps < 1 || sec < 60) return;
+  if (taps.lt(1) || sec < 60) return;
   const h = sec >= 3600 ? `${Math.floor(sec / 3600)}時間${Math.floor(sec % 3600 / 60)}分` : `${Math.floor(sec / 60)}分`;
-  const gain = S.mana - before;
-  toast(`留守の${h}の間に、使い魔が${fmt(taps)}回採取しました${gain > 0 ? '（+' + fmt(gain) + ' マナ）' : ''}`, 6000);
+  const gain = S.mana.sub(before);
+  toast(`留守の${h}の間に、使い魔が${fmt(taps)}回採取しました${gain.gt(0) ? '（+' + fmt(gain) + ' マナ）' : ''}`, 6000);
 }
 function dissolveIds(ids) {
-  let gain = 0;
-  for (const id of ids) { const c = inv(id); if (c > 0) { gain += dissolve(id, c); S.inv[id] = 0; } }
-  if (gain > 0) toast(`分解しました: +${fmt(gain)} マナ`);
+  let gain = ZERO;
+  for (const id of ids) { const c = inv(id); if (c.gt(0)) { gain = gain.add(dissolve(id, c)); S.inv[id] = ZERO; } }
+  if (gain.gt(0)) toast(`分解しました: +${fmt(gain)} マナ`);
 }
 // 不足している材料をマナで生成する費用（未登録の材料が足りないときは null）
 function missingCost(ins, times) {
-  let cost = 0;
+  let cost = ZERO;
   for (const [id, n] of Object.entries(ins)) {
-    const lack = n * times - inv(id);
-    if (lack > 0) { if (!S.reg[id]) return null; cost += lack * unitMana(id); }
+    const lack = N(n * times).sub(inv(id));
+    if (lack.gt(0)) { if (!S.reg[id]) return null; cost = cost.add(lack.mul(unitMana(id))); }
   }
   return cost;
 }
 function fillMissing(ins, times) {
   const c = missingCost(ins, times);
-  if (c === null || S.mana < c) return false;
-  S.mana -= c;
-  for (const [id, n] of Object.entries(ins)) { const lack = n * times - inv(id); if (lack > 0) addItem(id, lack); }
+  if (c === null || S.mana.lt(c)) return false;
+  S.mana = S.mana.sub(c);
+  for (const [id, n] of Object.entries(ins)) { const lack = N(n * times).sub(inv(id)); if (lack.gt(0)) addItem(id, lack); }
   return true;
 }
-const canMake = ins => Math.min(...Object.entries(ins).map(([id, n]) => Math.floor(inv(id) / n)));
+const canMake = ins => Math.min(...Object.entries(ins).map(([id, n]) => inv(id).div(n).floor().num()));
+const takeItem = (id, n) => { S.inv[id] = inv(id).sub(n).max(0); };
 function craft(p, times) {
   if (times <= 0 || canMake(p.in) < times) return false;
-  for (const [id, n] of Object.entries(p.in)) S.inv[id] -= n * times;
+  for (const [id, n] of Object.entries(p.in)) takeItem(id, n * times);
   const got = times;
   addItem(p.id, got);
   S.st.crafted[p.id] = (S.st.crafted[p.id] || 0) + times;
@@ -1115,26 +1228,26 @@ function craft(p, times) {
   return got;
 }
 // 精錬に足りない数をマナで生成する費用
-const refineLack = id => Math.max(0, refineCost(id) - inv(id)) * unitMana(id);
+const refineLack = id => N(refineCost(id)).sub(inv(id)).max(0).mul(unitMana(id));
 // 手持ちを使い、足りない分はマナで生成して精錬する
 function refine(id, maxTimes) {
-  let n = 0, spent = 0;
+  let n = 0, spent = ZERO;
   while (n < maxTimes && !perfect(id)) {
     const c = refineCost(id);
-    const lack = Math.max(0, c - inv(id));
-    if (lack > 0) {
-      const cost = lack * unitMana(id);
-      if (!S.reg[id] || S.mana < cost) break;
-      S.mana -= cost; spent += cost; S.inv[id] = inv(id) + lack;
+    const lack = N(c).sub(inv(id));
+    if (lack.gt(0)) {
+      const cost = lack.mul(unitMana(id));
+      if (!S.reg[id] || S.mana.lt(cost)) break;
+      S.mana = S.mana.sub(cost); spent = spent.add(cost); S.inv[id] = inv(id).add(lack);
     }
-    S.inv[id] -= c; S.ref[id] = (S.ref[id] || 0) + 1; n++;
+    takeItem(id, c); S.ref[id] = (S.ref[id] || 0) + 1; n++;
   }
   return { n, spent };
 }
 const rnd = n => Math.floor(Math.random() * n);
 function makeHom(kind) {
   if (S.homs.some(x => x.k === kind.id) || canMake(kind.in) < 1) return null;
-  for (const [id, n] of Object.entries(kind.in)) S.inv[id] -= n;
+  for (const [id, n] of Object.entries(kind.in)) takeItem(id, n);
   const h = { u: S.homSeq++, k: kind.id, lv: 1, xp: 0, f: 0, rk: {}, pk: [] };
   for (const r of KIND_ROLES[kind.id]) h.rk[r] = -1;
   h.rk[KIND_ROLES[kind.id][0]] = 0;
@@ -1177,7 +1290,7 @@ function gainExp(x, quiet) {
   let face = null;
   for (const h of S.homs) {
     if (h.lv >= LV_MAX) continue;
-    h.xp += x * boost('exp');
+    h.xp += x * Math.min(1e300, boost('exp').num());
     const from = h.lv;
     while (h.lv < LV_MAX && h.xp >= expNeed(h.lv)) { h.xp -= expNeed(h.lv); levelUp(h); }
     if (h.lv === from) continue;
@@ -1220,28 +1333,28 @@ function toRanks(h) {
   h.xp = Number(h.xp) || 0; h.f = h.f || 0;
   delete h.s; delete h.sk; delete h.path;
 }
-function ready(m) { return m.deliver ? inv(m.deliver) >= m.goal : m.prog() >= m.goal; }
+function ready(m) { return m.deliver ? inv(m.deliver).gte(m.goal) : N(m.prog()).gte(m.goal); }
 function complete(m, how) {
   S.done[m.id] = true;
   S.mc[m.id] = (S.mc[m.id] || 0) + 1;
   celebrate('ミッション達成', m.name, `${RW_NAME[m.rw[0]]} ${fmtX(m.rw[1])}${how ? '（' + how + '）' : ''}`, 'var(--ok)');
 }
-function buy(id) {
+// k レベルまとめて買う（買えた数を返す）
+function buy(id, k = 1) {
   const u = UP[id], l = S.up[id];
-  if (u.once && l >= 1) return false;
-  const c = upCost(u, l);
-  if (S.mana < c) return false;
-  S.mana -= c; S.up[id] = l + 1;
+  k = Math.min(k, upMaxN(u, l));
+  if (k < 1) return 0;
+  S.mana = S.mana.sub(upCostN(u, l, k)).max(0); S.up[id] = l + k;
   if (id === 'autodis') S.autoDis = true;
-  if (u.msText && msCount(l + 1) > msCount(l)) celebrate('節目に届いた', `${u.name} Lv${l + 1}`, u.msText, 'var(--brass)');
-  return true;
+  if (u.msText && msCount(l + k) > msCount(l)) celebrate('節目に届いた', `${u.name} Lv${fmt(l + k)}`, u.msText + (msCount(l + k) - msCount(l) > 1 ? `（${msCount(l + k) - msCount(l)}回ぶん）` : ''), 'var(--brass)');
+  return k;
 }
 function canUnlock(a) { const u = AREA[a].unlock; return !!u && missionDoneIn(u.area) >= u.n; }
 function unlock(a) { S.unlocked[a] = true; S.area = a; ui.gArea = a; celebrate('新しい採取地', AREA[a].name, AREA[a].desc, 'var(--r4)'); }
 
 /* --- 賢者の石（周回） --- */
 const STONE_IN = { catalyst: 3, spiritCrystal: 3, primal: 1 };
-const stoneGain = () => Math.max(1, Math.floor(Math.cbrt(S.st.totalMana / 1e10)));
+const stoneGain = () => S.st.totalMana.div(1e10).pow(1 / 3).floor().max(1);
 const PUS = [
   { id: 'mana', name: '錬金の心得', info: 'マナ ×1.5（レベルごとに掛け算）', cost: l => l + 1 },
   { id: 'power', name: '熟達の手', info: '採取力 ×1.5（レベルごとに掛け算）', cost: l => l + 1 },
@@ -1258,21 +1371,21 @@ const PU = Object.fromEntries(PUS.map(p => [p.id, p]));
 function buyPu(id) {
   const p = PU[id], l = pu(id);
   if (p.max !== undefined && l >= p.max) return false;
-  const c = p.cost(l); if (S.stones < c) return false;
-  S.stones -= c; S.pu[id] = l + 1; return true;
+  const c = p.cost(l); if (S.stones.lt(c)) return false;
+  S.stones = S.stones.sub(c); S.pu[id] = l + 1; return true;
 }
 function prestige() {
   if (!fillMissing(STONE_IN, 1)) return 0;
-  for (const [id, n] of Object.entries(STONE_IN)) S.inv[id] -= n;
+  for (const [id, n] of Object.entries(STONE_IN)) takeItem(id, n);
   const gain = stoneGain();
   recordCurve();
   for (const h of S.homs) autoPicks(h);
   const o = S, n = fresh();
   n.prevCurve = o.curve;
   // 周回をまたいで残るもの
-  n.run = o.run + 1; n.mc = o.mc; n.journal = o.journal; n.jread = o.jread; n.pref = o.pref; n.open = o.open; n.newTab = {}; n.stones = o.stones + gain; n.pu = o.pu; n.bond = o.bond; n.met = o.met; n.scn = o.scn;
-  n.life = Object.assign({}, o.life, { prestiges: o.life.prestiges + 1, bestStones: Math.max(o.life.bestStones || 0, gain) });
-  n.skill = o.skill * Math.min(1, 0.1 + 0.1 * pu('skillKeep'));
+  n.run = o.run + 1; n.mc = o.mc; n.journal = o.journal; n.jread = o.jread; n.pref = o.pref; n.open = o.open; n.newTab = {}; n.stones = o.stones.add(gain); n.pu = o.pu; n.bond = o.bond; n.met = o.met; n.scn = o.scn;
+  n.life = Object.assign({}, o.life, { prestiges: o.life.prestiges + 1, bestStones: N(o.life.bestStones).max(gain) });
+  n.skill = o.skill.mul(Math.min(1, 0.1 + 0.1 * pu('skillKeep')));
   n.homs = mergeByKind(o.homs);
   n.st.fusions = n.homs.length;
   n.homSeq = o.homSeq;
@@ -1305,14 +1418,21 @@ const ACHS = [
 ];
 const ACH_PERK = { power: '採取力', mana: 'マナ', skill: '熟練の伸び', explore: '探索の進み', exp: 'ホムンクルスの経験値', fam: '使い魔の速さ' };
 function achTier(a) {
-  const v = a.v();
-  if (a.step) return Math.floor(v / a.step);
-  if (v < a.base) return 0;
-  return Math.floor(Math.log(v / a.base) / Math.log(a.mul) + 1e-9) + 1;
+  const v = N(a.v());
+  if (a.step) return Math.floor(v.num() / a.step);
+  if (v.lt(a.base)) return 0;
+  return Math.floor((v.log10() - Math.log10(a.base)) / Math.log10(a.mul) + 1e-9) + 1;
 }
-const achNext = a => a.step ? (achTier(a) + 1) * a.step : a.base * a.mul ** achTier(a);
-const achPrev = a => a.step ? achTier(a) * a.step : achTier(a) ? a.base * a.mul ** (achTier(a) - 1) : 0;
-const achMult = perk => ACH_STEP ** ACHS.filter(a => a.perk === perk).reduce((s, a) => s + achTier(a), 0);
+const achNext = a => a.step ? N((achTier(a) + 1) * a.step) : N(a.mul).pow(achTier(a)).mul(a.base);
+const achPrev = a => a.step ? N(achTier(a) * a.step) : achTier(a) ? N(a.mul).pow(achTier(a) - 1).mul(a.base) : ZERO;
+// 次の段までの進み（0〜1）。段の幅が掛け算のものは対数で測る
+function achProg(a) {
+  const v = N(a.v()), p = achPrev(a), n = achNext(a);
+  if (a.step) return ratio(v.sub(p), n.sub(p));
+  const lp = Math.max(0, p.log10()), ln = n.log10(), lv = Math.max(0, v.log10());
+  return Math.max(0, Math.min(1, (lv - lp) / (ln - lp)));
+}
+const achMult = perk => N(ACH_STEP).pow(ACHS.filter(a => a.perk === perk).reduce((s, a) => s + achTier(a), 0));
 const achTotal = () => ACHS.reduce((s, a) => s + achTier(a), 0);
 function checkAch() {
   S.life.achSeen = S.life.achSeen || {};
@@ -1326,7 +1446,7 @@ function checkAch() {
   }
 }
 // 町の人と実績をまとめた倍率
-const boost = perk => bondMult(perk) * achMult(perk);
+const boost = perk => achMult(perk).mul(bondMult(perk));
 
 /* --- 町のようす（採取の画面に出る一言。1分ごとに変わる） --- */
 const TOWN_LINES = [
@@ -1438,9 +1558,9 @@ function newReq(p) {
   const pool = p.likes.map(id => ITEM[id]).filter(i => S.reg[i.id] && S.unlocked[i.area]);
   if (!pool.length) return { wait: Date.now() + 15000, none: true };
   const it = pool[Math.floor(Math.random() * pool.length)];
-  const scale = 1 + Math.log10(1 + power());
+  const scale = 1 + power().add(1).log10();
   const n = Math.max(1, Math.ceil((5 + Math.random() * 20) * scale * (it.kind === 'proc' ? 0.3 : 1)));
-  return { id: it.id, n, rw: n * unitMana(it.id) * 2.5, a: Math.floor(Math.random() * p.ask.length) };
+  return { id: it.id, n, rw: unitMana(it.id).mul(n * 2.5), a: Math.floor(Math.random() * p.ask.length) };
 }
 function refreshReqs() {
   const now = Date.now();
@@ -1452,9 +1572,9 @@ function refreshReqs() {
 }
 function deliverReq(pid) {
   const r = S.reqs[pid], p = PERSON[pid];
-  if (!p || !r || r.wait || inv(r.id) < r.n) return false;
-  S.inv[r.id] -= r.n;
-  addMana(r.rw);
+  if (!p || !r || r.wait || inv(r.id).lt(r.n)) return false;
+  takeItem(r.id, r.n);
+  addMana(N(r.rw));
   S.life.reqs = (S.life.reqs || 0) + 1;
   const before = bondLv(pid);
   S.fame++; S.st.reqDone++;
@@ -1475,7 +1595,7 @@ const cl = (fn, c) => { B.push({ k: 'c', fn, c }); return `data-b="${B.length - 
 const main = document.getElementById('main');
 let lastKey = '';
 let shownMana = 0, lastManaSeen = 0, lastPulse = 0;
-const regSig = ids => ids.map(id => S.reg[id] ? 2 : inv(id) > 0 ? 1 : 0).join('');
+const regSig = ids => ids.map(id => S.reg[id] ? 2 : inv(id).gt(0) ? 1 : 0).join('');
 const confirmBtn = (cls, attrs, label, cf) => `<button class="btn ${cls}" type="button" ${attrs}><span class="lbl">${label}</span><span class="cf">${cf}</span></button>`;
 
 function structKey() {
@@ -1491,7 +1611,7 @@ function structKey() {
       return base + regSig(labIds());
     }
     case 'tools': return `t${ua}|${S.homs.map(h => [h.u, h.lv >= LV_MAX, h.pk.length, KIND_ROLES[h.k].map(r => roleRank(h, r)).join('.')].join(':')).join(',')}|${favKind()}`;
-    case 'mission': return `m${ui.misArea}${ua}${S.run}:${MIS.filter(misOpen).length}|${featOpen('req') ? PEOPLE.map(p => { const r = S.reqs[p.id]; return [S.met[p.id] ? 1 : 0, bondLv(p.id), r ? (r.wait ? 'w' + (r.none ? 'n' : '') : r.id + (inv(r.id) >= r.n ? 'y' : 'n')) : '-', personUnread(p)].join(''); }).join(',') : ''}`;
+    case 'mission': return `m${ui.misArea}${ua}${S.run}:${MIS.filter(misOpen).length}|${featOpen('req') ? PEOPLE.map(p => { const r = S.reqs[p.id]; return [S.met[p.id] ? 1 : 0, bondLv(p.id), r ? (r.wait ? 'w' + (r.none ? 'n' : '') : r.id + (inv(r.id).gte(r.n) ? 'y' : 'n')) : '-', personUnread(p)].join(''); }).join(',') : ''}`;
     case 'up': return 'u' + (ui.upView || 'shop') + (ui.upView === 'ach' ? achTotal() : '') + (S.prevCurve.length ? 'p' : '') + S.up.autodis + Object.keys(S.unlocked).join(',') + S.run + JSON.stringify(S.pu);
   }
   return ui.tab;
@@ -1522,23 +1642,25 @@ function update() {
     else if (b.k === 'c') b.el.classList.toggle(b.c, !!v);
   }
   const hm = document.getElementById('hMana');
-  if (!isFinite(shownMana) || reduceMotion || Math.abs(S.mana - shownMana) < 1 || S.mana < shownMana) shownMana = S.mana;
-  else shownMana += (S.mana - shownMana) * 0.35;
+  shownMana = N(shownMana);
+  const dm = S.mana.sub(shownMana);
+  if (reduceMotion || dm.lt(1) || dm.lt(S.mana.mul(1e-6))) shownMana = S.mana;
+  else shownMana = shownMana.add(dm.mul(0.35));
   hm.textContent = fmt(shownMana);
-  if (S.mana > lastManaSeen * 1.05 + 10 && Date.now() - lastPulse > 600) { lastPulse = Date.now(); hm.classList.remove('pulse'); void hm.offsetWidth; hm.classList.add('pulse'); }
+  if (S.mana.gt(N(lastManaSeen).mul(1.05).add(10)) && Date.now() - lastPulse > 600) { lastPulse = Date.now(); hm.classList.remove('pulse'); void hm.offsetWidth; hm.classList.add('pulse'); }
   lastManaSeen = S.mana;
   const hr = document.getElementById('hRate');
-  const ir = famTotal() > 0 ? incomeRate() : 0;
-  if (ir <= 0) hr.textContent = AREA[S.area].name;
+  const ir = famTotal().gt(0) ? incomeRate() : ZERO;
+  if (ir.lte(0)) hr.textContent = AREA[S.area].name;
   else {
     const pr = prevRatio();
-    hr.innerHTML = `稼ぐ力 +${esc(fmt(ir))}/秒${pr ? `　<span class="${pr >= 1 ? 'cmp' : ''}">前の周の${esc(fmtX(pr))}</span>` : ''}`;
+    hr.innerHTML = `稼ぐ力 +${esc(fmt(ir))}/秒${pr ? `　<span class="${pr.gte(1) ? 'cmp' : ''}">前の周の${esc(fmtX(pr))}</span>` : ''}`;
   }
   const hb = document.getElementById('homBadge');
   const np = pickCount();
   hb.hidden = np === 0; hb.textContent = np;
   const nReady = MIS.filter(m => misOpen(m) && S.unlocked[m.area] && ready(m)).length
-    + Object.values(S.reqs).filter(q => q && !q.wait && inv(q.id) >= q.n).length + unreadScenes();
+    + Object.values(S.reqs).filter(q => q && !q.wait && inv(q.id).gte(q.n)).length + unreadScenes();
   const g = nextGoal();
   const ge = document.getElementById('goal');
   document.getElementById('goalText').textContent = g.text;
@@ -1572,13 +1694,13 @@ function vGather() {
       <p class="small muted">${tx(() => Math.min(missionDoneIn(u.area), u.n))} / ${u.n}</p>
       <div class="acts">
         <button class="btn okb" type="button" data-act="unlock" data-id="${a.id}" ${dz(() => !canUnlock(a.id))}>解放する</button>
-        ${confirmBtn('', `data-act="unlockBrute" data-id="${a.id}" ${dz(() => S.mana < u.brute)}`, `マナで押し通す <small>${fmt(u.brute)}</small>`, 'もう一度タップで確定')}
+        ${confirmBtn('', `data-act="unlockBrute" data-id="${a.id}" ${dz(() => S.mana.lt(u.brute))}`, `マナで押し通す <small>${fmt(u.brute)}</small>`, 'もう一度タップで確定')}
       </div>
     </div>`;
   }
   const raws = rawOf(a.id).map(i => i.id);
-  const bagCount = () => raws.reduce((s, id) => s + inv(id), 0);
-  const bagValue = () => raws.reduce((s, id) => s + inv(id) * unitMana(id), 0);
+  const bagCount = () => raws.reduce((s, id) => s.add(inv(id)), ZERO);
+  const bagValue = () => raws.reduce((s, id) => s.add(inv(id).mul(unitMana(id))), ZERO);
   return `${chips}
   <section class="area-head"><span class="eyebrow">${S.run > 1 ? S.run + '周目　' : ''}採取地 ${AREAS.indexOf(a) + 1}</span><h2>${esc(a.name)}</h2><p class="muted small">${esc(a.desc)}</p><p class="small town">${tx(townLine)}</p></section>
   <div class="tapzone" id="tapzone">
@@ -1599,7 +1721,7 @@ function vGather() {
   <div class="panel">
     <div class="row-between">
       <div><div class="small muted">ここの素材の手持ち</div><b>${tx(() => fmt(bagCount()))}</b> 個 <span class="small muted">（分解すると ${tx(() => fmt(bagValue()))} マナ）</span></div>
-      <button class="btn pri" type="button" data-act="disarea" data-id="${a.id}" ${dz(() => bagCount() === 0)}>すべて分解</button>
+      <button class="btn pri" type="button" data-act="disarea" data-id="${a.id}" ${dz(() => bagCount().lte(0))}>すべて分解</button>
     </div>
     ${S.up.autodis ? `<label class="switch"><input type="checkbox" id="autodis" ${S.autoDis ? 'checked' : ''}> 自動分解（採取した素材を、その場でマナにする。加工品はほどかない。頼みごとやミッションの素材をためたいときはオフに）</label>`
       : `<p class="small muted">強化の「自動分解装置」を設置すると、採取した素材を自動でマナにできます。</p>`}
@@ -1650,9 +1772,9 @@ function bindTap() {
   const go = (x, y) => {
     S.area = ui.gArea;
     S.st.manual++;
-    S.life.taps = (S.life.taps || 0) + 1;
-    S.st.areaTaps[S.area] = (S.st.areaTaps[S.area] || 0) + exploreMult();
-    S.skill += skillGain();
+    addDepth(S.area, exploreMult());
+    S.skill = S.skill.add(skillGain());
+    S.life.taps = S.life.taps.add(1);
     gainExp(EXP_TAP);
     const got = gather(power());
     buddyTap();
@@ -1708,26 +1830,26 @@ function vLabDG() {
     if (S.reg[id]) {
       return `<div class="row1 r${m.r}">
         <div class="r1main"><span class="nm">${esc(m.name)}</span><span class="meta">所持 <b>${tx(() => fmt(inv(id)))}</b>　1個 ${tx(() => fmt(unitMana(id)))}${tx(() => qOf(id) > 0 ? '　品質' + fmtQ(qOf(id)) : '')}</span></div>
-        <button class="btn sm" type="button" data-act="dis" data-id="${id}" ${dz(() => inv(id) === 0)}>分解 <small>+${tx(() => fmt(inv(id) * unitMana(id)))}</small></button>
+        <button class="btn sm" type="button" data-act="dis" data-id="${id}" ${dz(() => inv(id).lte(0))}>分解 <small>+${tx(() => fmt(inv(id).mul(unitMana(id))))}</small></button>
       </div>`;
     }
-    const fc = () => unitMana(id) * 10;
+    const fc = () => unitMana(id).mul(10);
     return `<div class="row1 unknown">
       <div class="r1main"><span class="nm">？？？</span><span class="meta">${m.kind === 'proc' ? '作ったことのない加工品' : '見つけていない素材'}</span></div>
-      ${confirmBtn('sm', `data-act="force" data-id="${id}" ${dz(() => S.mana < fc())}`, `強制錬成 <small>${tx(() => fmt(fc()))}</small>`, 'もう一度で錬成')}
+      ${confirmBtn('sm', `data-act="force" data-id="${id}" ${dz(() => S.mana.lt(fc()))}`, `強制錬成 <small>${tx(() => fmt(fc()))}</small>`, 'もう一度で錬成')}
     </div>`;
   }).join('');
   return `${labChips()}
   ${help('dg', `<p class="muted small">分解するとマナになります。足りない材料は、加工・道具の作成・精錬・納品のときにマナで生成できます。「？？？」はまだ見つけていないもので、10倍のマナを払えば1つ強制錬成できます。</p>`)}
   <div class="row-between">
-    <span class="small muted">表示中の手持ち ${tx(() => fmt(ids.reduce((s, id) => s + inv(id) * unitMana(id), 0)))} マナぶん</span>
-    <button class="btn pri" type="button" data-act="dislist" ${dz(() => ids.every(id => inv(id) === 0))}>表示中を全部分解</button>
+    <span class="small muted">表示中の手持ち ${tx(() => fmt(ids.reduce((s, id) => s.add(inv(id).mul(unitMana(id))), ZERO)))} マナぶん</span>
+    <button class="btn pri" type="button" data-act="dislist" ${dz(() => ids.every(id => inv(id).lte(0)))}>表示中を全部分解</button>
   </div>
   <div class="list tight">${rows}</div>`;
 }
 function insHtml(ins, times = 1) {
   return `<div class="ins">${Object.entries(ins).map(([id, n]) =>
-    `<span ${cl(() => inv(id) < n * times, 'lack')}>${esc(nameOf(id))} ${tx(() => fmt(inv(id)))}/${fmt(n * times)}</span>`).join('')}</div>`;
+    `<span ${cl(() => inv(id).lt(n * times), 'lack')}>${esc(nameOf(id))} ${tx(() => fmt(inv(id)))}/${fmt(n * times)}</span>`).join('')}</div>`;
 }
 function vLabCraft() {
   const avail = PROC.filter(p => S.unlocked[p.area]);
@@ -1747,7 +1869,7 @@ function vLabCraft() {
         <div class="meta">価値 ${tx(() => fmt(unitMana(p.id)))} マナ</div>
         ${insHtml(p.in, 1)}
         <div class="acts">
-          <button class="btn pri" type="button" data-act="unlockcraft" data-id="${p.id}" ${dz(() => { if (canMake(p.in) >= 1) return false; const c = mc(); return c === null || S.mana < c; })}>加工して解放 <small>${tx(() => { if (canMake(p.in) >= 1) return '手持ちで足ります'; const c = mc(); return c === null ? '未登録の材料あり' : '不足分 ' + fmt(c) + ' マナ'; })}</small></button>
+          <button class="btn pri" type="button" data-act="unlockcraft" data-id="${p.id}" ${dz(() => { if (canMake(p.in) >= 1) return false; const c = mc(); return c === null || S.mana.lt(c); })}>加工して解放 <small>${tx(() => { if (canMake(p.in) >= 1) return '手持ちで足ります'; const c = mc(); return c === null ? '未登録の材料あり' : '不足分 ' + fmt(c) + ' マナ'; })}</small></button>
         </div>
       </div>`;
     }).join('');
@@ -1772,10 +1894,10 @@ function vLabRefine() {
       <div class="top-row"><span class="nm">${esc(m.name)}</span><span class="own">所持 <b>${tx(() => fmt(inv(id)))}</b></span></div>
       <div class="prog"><i ${wd(() => qOf(id) * 100)}></i></div>
       <div class="meta">品質 <b class="q">${tx(() => fmtQ(qOf(id)))}</b> → ${tx(() => fmtQ((refSteps(id) + 1) / REF_MAX))}　価値 ${tx(() => fmtX(valMult(id)))}${tx(() => refSteps(id) === REF_MAX - 1 ? ' → 完璧で ×2.50' : '')}</div>
-      <div class="meta">必要 ${tx(() => fmt(refineCost(id)))}個　${tx(() => { const l = refineLack(id); return l > 0 ? `不足分は ${fmt(l)} マナで生成` : '手持ちで足ります'; })}</div>
+      <div class="meta">必要 ${tx(() => fmt(refineCost(id)))}個　${tx(() => { const l = refineLack(id); return l.gt(0) ? `不足分は ${fmt(l)} マナで生成` : '手持ちで足ります'; })}</div>
       <div class="acts">
-        <button class="btn pri" type="button" data-act="refine" data-id="${id}" ${dz(() => S.mana < refineLack(id))}>精錬</button>
-        ${confirmBtn('', `data-act="refinemax" data-id="${id}" ${dz(() => S.mana < refineLack(id))}`, '完璧まで精錬 <small>マナも使う</small>', 'もう一度タップで実行')}
+        <button class="btn pri" type="button" data-act="refine" data-id="${id}" ${dz(() => S.mana.lt(refineLack(id)))}>精錬</button>
+        ${confirmBtn('', `data-act="refinemax" data-id="${id}" ${dz(() => S.mana.lt(refineLack(id)))}`, '完璧まで精錬 <small>マナも使う</small>', 'もう一度タップで実行')}
       </div>
     </div>`;
   }).join('');
@@ -1843,7 +1965,7 @@ function vTools() {
         ${insHtml(k.in, 1)}
         <div class="acts">
           <button class="btn pri" type="button" data-act="mkhom" data-id="${k.id}" ${dz(() => canMake(k.in) < 1)}>生み出す</button>
-          <button class="btn mana" type="button" data-act="mkhomfill" data-id="${k.id}" ${dz(() => { const c = mc(); return c === null || c === 0 || S.mana < c; })}>不足分を生成して生み出す <small>${tx(() => { const c = mc(); return c === null ? '未登録の材料あり' : fmt(c); })}</small></button>
+          <button class="btn mana" type="button" data-act="mkhomfill" data-id="${k.id}" ${dz(() => { const c = mc(); return c === null || c.lte(0) || S.mana.lt(c); })}>不足分を生成して生み出す <small>${tx(() => { const c = mc(); return c === null ? '未登録の材料あり' : fmt(c); })}</small></button>
         </div>
       </div>`;
     }).join('');
@@ -1872,18 +1994,18 @@ function vMis() {
   const open = list.filter(misOpen);
   const done = list.filter(m => !misOpen(m));
   const card = m => {
-    const cur = () => m.deliver ? Math.min(inv(m.deliver), m.goal) : Math.min(m.prog(), m.goal);
+    const cur = () => (m.deliver ? inv(m.deliver) : N(m.prog())).min(m.goal);
     const gen = m.deliver ? () => { const c = missingCost({ [m.deliver]: m.goal }, 1); return c; } : null;
     return `<div class="mis" ${cl(() => ready(m), 'ready')}>
       <div class="hd"><h3>${esc(m.name)}</h3><span class="rw">${RW_NAME[m.rw[0]]} ${fmtX(m.rw[1])}</span></div>
       <p class="tx">${esc(m.text)}</p>
       ${S.run > 1 ? `<p class="small muted">これまでに ${tx(() => fmt(S.mc[m.id] || 0))} 回達成${tx(() => misBehind(m) > 1 ? `　取り返し あと${misBehind(m)}回` : '')}</p>` : ''}
-      <div class="prog"><i ${wd(() => cur() / m.goal * 100)}></i></div>
+      <div class="prog"><i ${wd(() => ratio(cur(), m.goal) * 100)}></i></div>
       <div class="pv">${m.deliver ? '手持ち ' : ''}${tx(() => fmt(cur()))} / ${fmt(m.goal)}</div>
       <div class="acts">
         <button class="btn okb" type="button" data-act="claim" data-id="${m.id}" ${dz(() => !ready(m))}>${m.deliver ? '納品する' : '受け取る'}</button>
-        ${m.deliver ? `<button class="btn mana" type="button" data-act="claimfill" data-id="${m.id}" ${dz(() => { const c = gen(); return ready(m) || c === null || S.mana < c; })}>不足分を生成 <small>${tx(() => { const c = gen(); return c === null ? '未登録' : fmt(c); })}</small></button>` : ''}
-        ${confirmBtn('', `data-act="brute" data-id="${m.id}" ${dz(() => S.mana < m.brute)}`, `マナで押し通す <small>${fmt(m.brute)}</small>`, 'もう一度タップで確定')}
+        ${m.deliver ? `<button class="btn mana" type="button" data-act="claimfill" data-id="${m.id}" ${dz(() => { const c = gen(); return ready(m) || c === null || S.mana.lt(c); })}>不足分を生成 <small>${tx(() => { const c = gen(); return c === null ? '未登録' : fmt(c); })}</small></button>` : ''}
+        ${confirmBtn('', `data-act="brute" data-id="${m.id}" ${dz(() => S.mana.lt(m.brute))}`, `マナで押し通す <small>${fmt(m.brute)}</small>`, 'もう一度タップで確定')}
       </div>
     </div>`;
   };
@@ -1912,15 +2034,15 @@ function vReq() {
       const mc = () => missingCost({ [r.id]: r.n }, 1);
       body = `<p class="ask">${esc(p.ask[r.a || 0](m.name, fmt(r.n)))}</p>
       <div class="row-between small"><span class="rc r${m.r}">${esc(m.name)} を ${fmt(r.n)}個</span><span class="rw">+${fmt(r.rw)} マナ・信頼+1・仲+1</span></div>
-      <div class="prog"><i ${wd(() => Math.min(1, inv(r.id) / r.n) * 100)}></i></div>
+      <div class="prog"><i ${wd(() => ratio(inv(r.id), r.n) * 100)}></i></div>
       <div class="pv">手持ち ${tx(() => fmt(inv(r.id)))} / ${fmt(r.n)}</div>
       <div class="acts">
-        <button class="btn okb" type="button" data-act="req" data-id="${p.id}" ${dz(() => inv(r.id) < r.n)}>渡す</button>
-        ${inv(r.id) >= r.n ? '' : `<button class="btn mana" type="button" data-act="reqfill" data-id="${p.id}" ${dz(() => { const c = mc(); return inv(r.id) >= r.n || c === null || S.mana < c; })}>不足分を生成して渡す <small>${tx(() => { const c = mc(); return c === null ? '-' : fmt(c); })}</small></button>`}
+        <button class="btn okb" type="button" data-act="req" data-id="${p.id}" ${dz(() => inv(r.id).lt(r.n))}>渡す</button>
+        ${inv(r.id).gte(r.n) ? '' : `<button class="btn mana" type="button" data-act="reqfill" data-id="${p.id}" ${dz(() => { const c = mc(); return inv(r.id).gte(r.n) || c === null || S.mana.lt(c); })}>不足分を生成して渡す <small>${tx(() => { const c = mc(); return c === null ? '-' : fmt(c); })}</small></button>`}
         <button class="btn sm" type="button" data-act="reqskip" data-id="${p.id}">また今度</button>
       </div>`;
     }
-    return `<div class="mis" ${cl(() => !!(S.reqs[p.id] && !S.reqs[p.id].wait && inv(S.reqs[p.id].id) >= S.reqs[p.id].n), 'ready')}>
+    return `<div class="mis" ${cl(() => !!(S.reqs[p.id] && !S.reqs[p.id].wait && inv(S.reqs[p.id].id).gte(S.reqs[p.id].n)), 'ready')}>
       <div class="hd"><h3>${esc(p.name)}</h3><span class="rw">${PERK_NAME[p.perk]} ${fmtX(perkOf(p.id))}</span></div>
       <p class="small muted">${esc(p.role)}　仲 ${lv} / ${BOND_MAX}${lv < BOND_MAX ? `（次の段まで あと${bondNext(p.id) - bondPts(p.id)}回）` : '（いちばん深い）'}</p>
       <div class="bond">${'<i class="on"></i>'.repeat(lv)}${'<i></i>'.repeat(BOND_MAX - lv)}</div>
@@ -1998,9 +2120,9 @@ function vItems() {
 /* --- 実績の画面（強化の中） --- */
 function vAch() {
   const rows = ACHS.map(a => `<div class="mis">
-    <div class="hd"><h3>${esc(a.name)} <span class="small muted">${tx(() => achTier(a))}段</span></h3><span class="rw">${ACH_PERK[a.perk]} ${tx(() => fmtX(ACH_STEP ** achTier(a)))}</span></div>
+    <div class="hd"><h3>${esc(a.name)} <span class="small muted">${tx(() => achTier(a))}段</span></h3><span class="rw">${ACH_PERK[a.perk]} ${tx(() => fmtX(N(ACH_STEP).pow(achTier(a))))}</span></div>
     <p class="small muted">${esc(a.what)}</p>
-    <div class="prog"><i ${wd(() => { const p = achPrev(a), n = achNext(a); return Math.max(0, Math.min(1, a.step ? (a.v() - p) / (n - p) : Math.log(Math.max(1, a.v()) / Math.max(1, p || 1)) / Math.log(n / Math.max(1, p || 1)))) * 100; })}></i></div>
+    <div class="prog"><i ${wd(() => achProg(a) * 100)}></i></div>
     <div class="pv">いま ${tx(() => fmt(a.v()))}　次の段 ${tx(() => fmt(achNext(a)))}</div>
   </div>`).join('');
   return `<section class="area-head"><span class="eyebrow">実績　合計 ${tx(() => achTotal())}段</span><h2>終わりのない実績</h2>
@@ -2021,7 +2143,7 @@ function vStone() {
     const maxed = p.max !== undefined && pu(p.id) >= p.max;
     return `<div class="row1">
       <div class="r1main"><span class="nm">${esc(p.name)} <span class="small muted">${p.max === 1 ? (maxed ? '習得済み' : '') : 'Lv' + tx(() => fmt(l())) + (p.max ? '/' + p.max : '')}</span></span><span class="meta">${esc(p.info)}</span></div>
-      ${maxed ? '' : `<button class="btn pri sm" type="button" data-act="buypu" data-id="${p.id}" ${dz(() => S.stones < p.cost(l()))}>習得 <small>石${tx(() => fmt(p.cost(l())))}</small></button>`}
+      ${maxed ? '' : `<button class="btn pri sm" type="button" data-act="buypu" data-id="${p.id}" ${dz(() => S.stones.lt(p.cost(l())))}>習得 <small>石${tx(() => fmt(p.cost(l())))}</small></button>`}
     </div>`;
   }).join('');
   const keep = ['古いノート', 'ミッションの報酬（達成回数）', '相棒の道のランク（相棒は Lv1 から育ち直す）', `熟練の${Math.round(Math.min(1, 0.1 + 0.1 * pu('skillKeep')) * 100)}%`, '賢者の石と、石で習得した強化']
@@ -2042,7 +2164,7 @@ function vStone() {
     <div class="row-between"><span class="small">手に入る賢者の石</span><b class="q">${tx(() => fmt(stoneGain()))} 個</b></div>
     <p class="small muted">この周で集めたマナが多いほど増えます（この周の累計 ${tx(() => fmt(S.st.totalMana))} マナ）。</p>
     <p class="small">残るもの: ミッションの報酬、相棒の道のランク、熟練の一部、ノート（くわしくは上の「説明」）</p>
-    <div class="acts">${confirmBtn('pri', `data-act="prestige" ${dz(() => { const c = mc(); return c === null || S.mana < c; })}`, `錬成して周回する <small>${tx(() => { const c = mc(); return c === null ? '未登録の材料あり' : c > 0 ? '不足分 ' + fmt(c) + ' マナ' : '手持ちで足ります'; })}</small>`, 'もう一度タップで周回')}</div>
+    <div class="acts">${confirmBtn('pri', `data-act="prestige" ${dz(() => { const c = mc(); return c === null || S.mana.lt(c); })}`, `錬成して周回する <small>${tx(() => { const c = mc(); return c === null ? '未登録の材料あり' : c.gt(0) ? '不足分 ' + fmt(c) + ' マナ' : '手持ちで足ります'; })}</small>`, 'もう一度タップで周回')}</div>
   </div>
   <h3>賢者の石で習得する強化</h3>
   <div class="list tight">${pus}</div>`;
@@ -2057,12 +2179,12 @@ function vShop() {
       <div class="row-between"><h3>${esc(u.name)}</h3><span class="lv">${u.once ? '' : 'Lv ' + tx(() => fmt(l()))}</span></div>
       ${u.long ? `<p class="eff small">いま: ${tx(() => u.eff(l()))}</p><p class="eff small">次: <b>${tx(() => u.eff(l() + 1))}</b></p>`
         : `<p class="eff">${tx(() => u.eff(l()))} → <b>${tx(() => u.eff(l() + 1))}</b></p>`}
-      ${u.once ? '' : `<p class="gain">${tx(() => { const d = rateIf(u.id) - incomeRate(); return d > 0 ? `稼ぐ力 +${fmt(d)}/秒` : ''; })}</p>`}
+      ${u.once ? '' : `<p class="gain">${tx(() => { const d = rateIf(u.id).sub(incomeRate()); return d.gt(0) ? `稼ぐ力 +${fmt(d)}/秒` : ''; })}</p>`}
       ${u.msText ? `<div class="ms"><div class="row-between small"><span class="muted">次の節目</span><span>${tx(() => `Lv${msNext(l())} で `)}<b>${esc(u.msText)}</b>${tx(() => `（あと${msNext(l()) - l()}）`)}</span></div>
         <div class="prog"><i ${wd(() => (l() - msPrev(l())) / (msNext(l()) - msPrev(l())) * 100)}></i></div></div>` : ''}
       <div class="acts">
-        <button class="btn pri" type="button" data-act="buy" data-id="${u.id}" ${dz(() => S.mana < upCost(u, l()))}>強化 <small>${tx(() => fmt(upCost(u, l())))} マナ</small></button>
-        ${u.once ? '' : `<button class="btn" type="button" data-act="buymax" data-id="${u.id}" ${dz(() => S.mana < upCost(u, l()))}>買えるだけ</button>`}
+        <button class="btn pri" type="button" data-act="buy" data-id="${u.id}" ${dz(() => S.mana.lt(upCost(u, l())))}>強化 <small>${tx(() => fmt(upCost(u, l())))} マナ</small></button>
+        ${u.once ? '' : `<button class="btn" type="button" data-act="buymax" data-id="${u.id}" ${dz(() => S.mana.lt(upCost(u, l())))}>買えるだけ <small>${tx(() => { const k = upMaxN(u, l()); return k > 1 ? '+' + fmt(k) + 'レベル' : ''; })}</small></button>`}
       </div>
     </div>`;
   }).join('');
@@ -2097,13 +2219,15 @@ main.addEventListener('click', e => {
   switch (b.dataset.act) {
     case 'garea': ui.gArea = id; if (S.unlocked[id]) S.area = id; break;
     case 'unlock': if (canUnlock(id)) unlock(id); break;
-    case 'unlockBrute': { const u = AREA[id].unlock; if (S.mana < u.brute) break; if (!armed(b)) return; S.mana -= u.brute; unlock(id); break; }
+    case 'unlockBrute': { const u = AREA[id].unlock; if (S.mana.lt(u.brute)) break; if (!armed(b)) return; S.mana = S.mana.sub(u.brute); unlock(id); break; }
     case 'disarea': dissolveIds(rawOf(id).map(i => i.id)); break;
     case 'labview': ui.labView = id; break;
     case 'labarea': ui.labArea = id; break;
     case 'dislist': dissolveIds(labIds()); break;
-    case 'dis': { const c = inv(id); const g = dissolve(id, c); S.inv[id] = 0; if (g > 0) toast(`${ITEM[id].name}を${fmt(c)}個分解: +${fmt(g)} マナ`); break; }
-    case 'force': { const c = unitMana(id) * 10; if (S.mana < c) break; if (!armed(b)) return; S.mana -= c; addItem(id, 1); toast(`強制錬成で${ITEM[id].name}が生まれた`); break; }
+    case 'dis': { const c = inv(id); const g = dissolve(id, c); S.inv[id] = ZERO; if (g.gt(0)) toast(`${ITEM[id].name}を${fmt(c)}個分解: +${fmt(g)} マナ`); break; }
+    case 'force': { const c = unitMana(id).mul(10); if (S.mana.lt(c)) break; if (!armed(b)) return; S.mana = S.mana.sub(c); addItem(id, 1); toast(`強制錬成で${ITEM[id].name}が生まれた`); break; }
+    case 'refine': { const r = refine(id, 1); if (r.n && perfect(id)) celebrate('完璧', ITEM[id].name, '品質 100%。価値が 2.5 倍になりました', 'var(--brass)'); break; }
+    case 'refinemax': { if (!armed(b)) return; const r = refine(id, REF_MAX); if (r.n) { if (perfect(id)) celebrate('完璧', ITEM[id].name, '品質 100%。価値が 2.5 倍になりました', 'var(--brass)'); else toast(`${ITEM[id].name}を${r.n}段階精錬しました（マナが足りず、完璧まで届きませんでした）`); } break; }
     case 'unlockcraft': { const p = ITEM[id]; if (procOn(p)) break; if (canMake(p.in) < 1 && !fillMissing(p.in, 1)) break; if (craft(p, 1)) { toast(`${p.name}を解放しました。これからは不足分を生成で作れます`, 4000); } break; }
     case 'mkhom': { const h = makeHom(KIND[id]); if (h) homToast(h); break; }
     case 'mkhomfill': { if (S.homs.some(h => h.k === id)) break; if (fillMissing(KIND[id].in, 1)) { const h = makeHom(KIND[id]); if (h) homToast(h); } break; }
@@ -2112,9 +2236,9 @@ main.addEventListener('click', e => {
     case 'pickauto': { const n = S.homs.reduce((a, h) => a + autoPicks(h), 0); if (n) toast(`${n}件をおまかせで選びました`); break; }
     case 'fav': { S.fav = id; toast(`${KIND[id].name}を採取に連れていきます`); break; }
     case 'misarea': ui.misArea = id; break;
-    case 'claim': { const m = MISS[id]; if (!m || !misOpen(m) || !ready(m)) break; if (m.deliver) S.inv[m.deliver] -= m.goal; complete(m); break; }
+    case 'claim': { const m = MISS[id]; if (!m || !misOpen(m) || !ready(m)) break; if (m.deliver) takeItem(m.deliver, m.goal); complete(m); break; }
     case 'claimfill': { const m = MISS[id]; if (!m || !misOpen(m)) break; fillMissing({ [m.deliver]: m.goal }, 1); break; }
-    case 'brute': { const m = MISS[id]; if (!m || !misOpen(m) || S.mana < m.brute) break; if (!armed(b)) return; S.mana -= m.brute; complete(m, 'マナで押し通した'); break; }
+    case 'brute': { const m = MISS[id]; if (!m || !misOpen(m) || S.mana.lt(m.brute)) break; if (!armed(b)) return; S.mana = S.mana.sub(m.brute); complete(m, 'マナで押し通した'); break; }
     case 'req': deliverReq(id); break;
     case 'reqfill': { const r = S.reqs[id]; if (r && !r.wait && fillMissing({ [r.id]: r.n }, 1)) deliverReq(id); break; }
     case 'reqskip': S.reqs[id] = { wait: Date.now() + 30000 }; break;
@@ -2122,8 +2246,8 @@ main.addEventListener('click', e => {
     case 'buy': buy(id); break;
     case 'upview': ui.upView = id; break;
     case 'buypu': if (buyPu(id)) toast(`「${PU[id].name}」を習得しました`); break;
-    case 'prestige': { if (!armed(b)) return; const g = prestige(); if (g) { setTabs(); checkJournal(); celebrate('春のはじまり', `${S.run}周目`, `賢者の石 +${g}個。古本屋の店主「${storeLine(S.run)}」`, 'var(--r4)'); const fk = favKind(); if (fk) celebrate('育ち直し', S.homs.map(h => KIND[h.k].name).join('・'), '相棒は Lv1 から育ち直します。道のランクはそのまま残ります', 'var(--mana)', homSrc(fk, 1)); window.scrollTo(0, 0); } break; }
-    case 'buymax': { let n = 0; while (n < 1000 && buy(id)) n++; if (n > 1) toast(`${UP[id].name}を${n}レベル上げました`); break; }
+    case 'prestige': { if (!armed(b)) return; const g = prestige(); if (g) { setTabs(); checkJournal(); celebrate('春のはじまり', `${S.run}周目`, `賢者の石 +${fmt(g)}個。古本屋の店主「${storeLine(S.run)}」`, 'var(--r4)'); const fk = favKind(); if (fk) celebrate('育ち直し', S.homs.map(h => KIND[h.k].name).join('・'), '相棒は Lv1 から育ち直します。道のランクはそのまま残ります', 'var(--mana)', homSrc(fk, 1)); window.scrollTo(0, 0); } break; }
+    case 'buymax': { const n = buy(id, Infinity); if (n > 1) toast(`${UP[id].name}を${fmt(n)}レベル上げました`); break; }
   }
   update();
 });
@@ -2386,7 +2510,7 @@ document.getElementById('importBtn').addEventListener('click', e => {
   if (!raw) { toast('読み込む文字列を貼り付けてください'); return; }
   let obj;
   try { obj = JSON.parse(decodeURIComponent(escape(atob(raw)))); } catch { toast('文字列が正しくありません。書き出した文字列をそのまま貼り付けてください'); return; }
-  if (!obj || typeof obj.mana !== 'number') { toast('AddAllのセーブデータではないようです'); return; }
+  if (!obj || !['number', 'string'].includes(typeof obj.mana)) { toast('AddAllのセーブデータではないようです'); return; }
   if (!armed(e.currentTarget)) return;
   adopt(obj, false); saveLocal(); lastCloud = 0; cloudSave(true);
   sheetBg.hidden = true; toast('セーブデータを読み込みました');
@@ -2410,8 +2534,10 @@ function tick() {
     gainExp(EXP_SEC * dt);
     for (const a of unlockedAreas()) {
       const r = famRate(a.id);
-      if (r <= 0) continue;
-      acc[a.id] = (acc[a.id] || 0) + r * dt;
+      if (r.lte(0)) continue;
+      // 速いときは端数をためずに、そのまま採取する
+      if (r.gt(1e6)) { autoTaps(r.mul(dt), a.id); continue; }
+      acc[a.id] = (acc[a.id] || 0) + r.num() * dt;
       if (acc[a.id] >= 1) { const k = Math.floor(acc[a.id]); acc[a.id] -= k; autoTaps(k, a.id); }
     }
   }
