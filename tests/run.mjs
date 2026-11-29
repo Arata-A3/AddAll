@@ -198,6 +198,24 @@ await test('精錬のボタンで品質が上がる', async () => {
     return save().ref.stone;`);
   ok(r === 20, String(r));
 });
+await test('上の層へ進むと、石と石の強化と下の層がなくなり、相棒のランクと仲は残り、便利さが開く', async () => {
+  const h = { u: 1, k: 'koro', lv: 20, xp: 0, f: 3, rk: { mason: 9, artisan: 2, keeper: -1 }, pk: [] };
+  await open({ ...mid, homs: [h], homSeq: 2, stones: '1e30', pu: { mana: 50 }, bond: { minato: 7 }, lay: { pts: {}, earned: { 1: '1e30' }, resets: {}, best: 1, auto: {} } });
+  const r = await ev(`${H} tab('up'); await sleep(100); q('[data-act="upview"][data-id="lay"]').click(); await sleep(100);
+    const gainTxt = q('#main').innerText.includes('第2層へ進む');
+    const b = q('[data-act="layreset"][data-id="2"]'); b.click(); await sleep(30); b.click(); await sleep(200);
+    const s = save(); const auto = !!q('[data-act="auto"][data-id="up"]');
+    return { gainTxt, pts: s.lay.pts[2], best: s.lay.best, stones: s.stones, pu: s.pu, rk: s.homs[0].rk.mason, bond: s.bond.minato, auto, run: s.run };`);
+  ok(r.gainTxt && r.pts === 100 && r.best === 2 && r.stones === 0 && Object.keys(r.pu).length === 0 && r.rk === 9 && r.bond === 7 && r.auto && r.run === 3, JSON.stringify(r));
+});
+await test('第2層の自動で、工房の強化がひとりでに買われる（オフにすると止まる）', async () => {
+  await open({ ...mid, mana: 1e40, lay: { pts: { 2: 5 }, earned: {}, resets: { 2: 1 }, best: 2, auto: {} } });
+  const r = await ev(`${H} const t0 = save().up.tool; await sleep(1500); const t1 = save().up.tool;
+    tab('up'); await sleep(100); q('[data-act="upview"][data-id="lay"]').click(); await sleep(100); q('[data-act="auto"][data-id="up"]').click(); await sleep(100);
+    q('#saveNow').click(); const s1 = JSON.parse(localStorage.getItem('addall.save.v1'));
+    return { t0, t1, off: s1.lay.auto.up };`);
+  ok(r.t0 > 50 && r.off === false, JSON.stringify(r));
+});
 await test('明るさの設定が保存され、開き直しても当たる', async () => {
   await ev(`${H} q('#gear').click(); await sleep(50); q('[data-theme-v="light"]').click(); await sleep(50); return 1;`);
   await send('Page.navigate', { url: BASE + '__blank' }); await sleep(300);

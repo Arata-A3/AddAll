@@ -564,6 +564,7 @@ const ratio = (a, b) => { const r = N(a).div(b).num(); return Math.max(0, Math.m
 /* ===================== データ ===================== */
 // 版と変更の記録（新しいものを先頭に）
 const VERSIONS = [
+  { v: '2.5', date: '2026-11-29', changes: ['限りなく続く「上の層」を追加（強化 → 上の層）。1つ下の層の石を100億個集めると上の層へ進め、持っている石でマナと下の層の石が増えます', '層に初めて届くたびに便利さが開きます: 第2層で強化の自動購入、第3層でミッションの自動、第4層で賢者の石の自動周回、第5層で石の強化の自動、第6層で頼みごとの自動、第7層から5つ下の層の自動周回', '賢者の石の強化に「石で買えるだけ」を追加。費用は高いレベルほど掛け算で増えるように（最初はほぼ今まで通り）'] },
   { v: '2.4', date: '2026-11-29', changes: ['数字の上限をなくしました。1e308 を超えても動き、指数が100万を超えると e1.23e45 の形で表示します', '「買えるだけ」が何千レベルでも一度に買えるように（ボタンに上がるレベル数を表示）', '精錬のボタンを押しても何も起きなかった不具合を直しました'] },
   { v: '2.3', date: '2026-11-28', changes: ['相棒の育て方を「道」だけにしました。能力と技能はなくなり、前のセーブの技能は同じ効果の道のランクに引き継ぎました', '選ぶのは Lv5・10・15・20 の節目だけ。道のランクが1つ上がるごとに効果が大きく伸び、ランクは周回しても残ります', '相棒は時間とともにゆっくり育つように（使い魔の速さで急に上がらない）。レベルが上がるたびに道の効果も少しずつ強くなります', '採取の画面に、連れている相棒のレベル・次の節目・道の効果を表示', '研究と挑戦の周回をなくしました', 'タブを整理: 依頼を「町」に（町の人とミッションを1画面に）、図鑑と古いノートを工房の中へ、実績を強化の中へ'] },
   { v: '2.2', date: '2026-11-25', changes: ['ホムンクルスの育て方を作り直しました。Lv5・10・15・20 で「道」を選び、ほかのレベルアップでは技能を覚えるか伸ばします', '同じ道を4段進めると「極み」で効果が倍。道は周回で選び直せ、覚えた技能は残ります', '技能を4つ追加（大当たり・早熟・器・夜なべ）。すべて S+ で「完璧」、その先は ★ で伸びます', 'ホムンクルスは1種類1人に。前のセーブの同じ種類の子は1人にまとめました', 'よどみをなくしました'] },
@@ -906,7 +907,11 @@ const fresh = () => ({
   up: { tool: 0, fam_a1: 0, fam_a2: 0, fam_a3: 0, furnace: 0, eye: 0, autodis: 0 },
   autoDis: false, done: {}, savedAt: 0, created: Date.now(),
   runAt: Date.now(), curve: [], prevCurve: [],
+  lay: freshLay(),
 });
+// 上の層: pts=持っている層のポイント（k は 2 から）、earned=上の層の周回からあとに集めた、その層のポイント（1 は賢者の石）、
+// best=届いた一番上の層、resets=層ごとの周回の回数、auto=自動の設定
+function freshLay() { return { pts: {}, earned: {}, resets: {}, best: 1, auto: {} }; }
 function normalize(o) {
   const f = fresh();
   if (!o || typeof o !== 'object') return f;
@@ -979,6 +984,12 @@ function normalize(o) {
   delete f.tools; delete f.eq; delete f.toolSeq;
   // 少しずつ開く仕組みがなかった頃のセーブは、条件を満たしている機能を黙って開く
   if ((o.v || 1) < 6) f._migrateOpen = true;
+  // 上の層がなかった頃のセーブは、持っている賢者の石を、第2層へ向けて集めた数にする
+  if (!o.lay || typeof o.lay !== 'object') { f.lay = freshLay(); f.lay.earned[1] = N(f.stones); }
+  else { const L = Object.assign(freshLay(), o.lay); f.lay = L; for (const k of ['pts', 'earned', 'resets', 'auto']) if (!L[k] || typeof L[k] !== 'object') L[k] = {}; }
+  for (const k in f.lay.pts) f.lay.pts[k] = N(f.lay.pts[k]);
+  for (const k in f.lay.earned) f.lay.earned[k] = N(f.lay.earned[k]);
+  f.lay.best = Math.max(1, Math.floor(f.lay.best) || 1);
   // 大きな数で持つもの（保存では数か文字列）
   for (const k of ['mana', 'skill', 'stones']) f[k] = N(f[k]);
   f.st.totalMana = N(f.st.totalMana);
@@ -1020,7 +1031,7 @@ const famLv = a => S.up['fam_' + a] || 0;
 const famMulti = () => mult('fam').mul(puMult('fam')).mul(roleMult('keeper')).mul(boost('fam'));
 const famRate = (a = S.area) => famBase(famLv(a)).mul(famMulti());
 const famTotal = () => unlockedAreas().reduce((s, a) => s.add(famRate(a.id)), ZERO);
-const manaMult = () => furnaceMult(S.up.furnace).mul(mult('mana')).mul(puMult('mana')).mul(roleMult('scholar')).mul(fameMult()).mul(boost('mana'));
+const manaMult = () => furnaceMult(S.up.furnace).mul(mult('mana')).mul(puMult('mana')).mul(roleMult('scholar')).mul(fameMult()).mul(boost('mana')).mul(layMana());
 // 精錬は20段階。1段階ごとに品質+5%、100%で「完璧」（価値2.5倍）
 const REF_MAX = 20;
 const refSteps = id => Math.min(REF_MAX, S.ref[id] || 0);
@@ -1354,14 +1365,45 @@ function unlock(a) { S.unlocked[a] = true; S.area = a; ui.gArea = a; celebrate('
 
 /* --- 賢者の石（周回） --- */
 const STONE_IN = { catalyst: 3, spiritCrystal: 3, primal: 1 };
-const stoneGain = () => S.st.totalMana.div(1e10).pow(1 / 3).floor().max(1);
+// 賢者の石の強化の費用: 最初は (レベル+1)×a、そのうち 1.2^レベル×a で増える（石がいくらあっても、レベルが増えすぎないように）
+const puGeo = (a, l) => N(1.2).pow(l).max(l + 1).mul(a).ceil();
+const stoneGain = () => S.st.totalMana.div(1e10).pow(1 / 3).floor().max(1).mul(layBoost(2)).floor();
+
+/* --- 上の層（限りなく続く） --- */
+// 第1層は賢者の石。第k層の石は、1つ下の層の石を 1e10 個集めると1個もらえ、そこから先は10乗根で増える。
+// 持っている第k層の石 P は、マナを (1+P)^2 倍、1つ下の層の石の手に入る数を (1+P) 倍にする
+const LAY_NEED = 1e10;
+const layName = k => k === 1 ? '賢者の石' : `第${k}層の石`;
+const layPts = k => k === 1 ? S.stones : N(S.lay.pts[k]);
+const layEarned = k => N(S.lay.earned[k]);
+const layBoost = k => layPts(k).add(1);
+function layMana() { let x = ONE; for (const k in S.lay.pts) x = x.mul(N(S.lay.pts[k]).add(1).pow(2)); return x; }
+const layGain = k => layEarned(k - 1).lt(LAY_NEED) ? ZERO : layEarned(k - 1).div(LAY_NEED).pow(0.1).floor().mul(layBoost(k + 1)).floor();
+// 層ごとに開く便利さ（その層に初めて届いたときに開く）
+const LAY_PERKS = { 2: ['up', '工房の強化を自動で買う'], 3: ['mis', 'ミッションを自動で受け取る（不足分の生成、マナで押し通す、採取地の解放も）'], 4: ['stone', '賢者の石の周回を自動でする'], 5: ['pu', '賢者の石の強化を自動で習得する'], 6: ['req', '町の頼みごとを自動でかなえる（不足分も生成）'] };
+const layPerk = k => LAY_PERKS[k] || ['lay' + (k - 5), `${layName(k - 5)}の周回（第${k - 5}層へ進む）を自動でする`];
+const autoOpen = id => { for (let k = 2; k <= S.lay.best; k++) if (layPerk(k)[0] === id) return true; return false; };
+const autoOn = id => autoOpen(id) && S.lay.auto[id] !== false;
+function layReset(k) {
+  const g = layGain(k);
+  if (g.lt(1)) return null;
+  const L = S.lay, first = k > L.best;
+  L.pts[k] = layPts(k).add(g);
+  L.earned[k] = layEarned(k).add(g);
+  for (let j = 2; j < k; j++) delete L.pts[j];
+  for (let j = 1; j < k; j++) delete L.earned[j];
+  L.resets[k] = (L.resets[k] || 0) + 1;
+  L.best = Math.max(L.best, k);
+  newRun(S, true);
+  return { g, first };
+}
 const PUS = [
-  { id: 'mana', name: '錬金の心得', info: 'マナ ×1.5（レベルごとに掛け算）', cost: l => l + 1 },
-  { id: 'power', name: '熟達の手', info: '採取力 ×1.5（レベルごとに掛け算）', cost: l => l + 1 },
-  { id: 'fam', name: '使い魔との契約', info: 'すべての使い魔の速さ ×1.5（レベルごとに掛け算）', cost: l => l + 1 },
-  { id: 'explore', name: '先達の地図', info: '探索の進み ×2（レベルごとに掛け算）', cost: l => 2 * (l + 1) },
+  { id: 'mana', name: '錬金の心得', info: 'マナ ×1.5（レベルごとに掛け算）', cost: l => puGeo(1, l) },
+  { id: 'power', name: '熟達の手', info: '採取力 ×1.5（レベルごとに掛け算）', cost: l => puGeo(1, l) },
+  { id: 'fam', name: '使い魔との契約', info: 'すべての使い魔の速さ ×1.5（レベルごとに掛け算）', cost: l => puGeo(1, l) },
+  { id: 'explore', name: '先達の地図', info: '探索の進み ×2（レベルごとに掛け算）', cost: l => puGeo(2, l) },
   { id: 'skillKeep', name: '熟練の記憶', info: '周回のときに残す熟練 +10%（もとは10%、最大100%）', cost: l => 2 * (l + 1), max: 9 },
-  { id: 'famStart', name: '使い魔の手ほどき', info: '周回のあと、すべての採取地の使い魔が Lv5 ずつ高い状態から始まる', cost: l => 3 * (l + 1) },
+  { id: 'famStart', name: '使い魔の手ほどき', info: '周回のあと、すべての採取地の使い魔が Lv5 ずつ高い状態から始まる', cost: l => puGeo(3, l) },
   { id: 'autodis', name: '始まりの装置', info: '周回のあと、最初から自動分解装置がある', cost: () => 1, max: 1 },
   { id: 'keepFame', name: '信頼の記憶', info: '周回のときに信頼を残す', cost: () => 5, max: 1 },
   { id: 'keepBook', name: '図鑑の記憶', info: '周回のときに図鑑の登録と加工の解放を残す', cost: () => 5, max: 1 },
@@ -1374,32 +1416,52 @@ function buyPu(id) {
   const c = p.cost(l); if (S.stones.lt(c)) return false;
   S.stones = S.stones.sub(c); S.pu[id] = l + 1; return true;
 }
+// 石で買えるだけ習得する（安いものから順に）。習得した数を返す
+function buyPuMax(ids = PUS.map(p => p.id)) {
+  let n = 0;
+  for (; n < 200000; n++) {
+    const c = ids.map(id => PU[id]).filter(p => (p.max === undefined || pu(p.id) < p.max) && S.stones.gte(p.cost(pu(p.id))))
+      .sort((a, b) => N(a.cost(pu(a.id))).cmp(b.cost(pu(b.id))))[0];
+    if (!c || !buyPu(c.id)) break;
+  }
+  return n;
+}
 function prestige() {
   if (!fillMissing(STONE_IN, 1)) return 0;
   for (const [id, n] of Object.entries(STONE_IN)) takeItem(id, n);
   const gain = stoneGain();
+  S.stones = S.stones.add(gain);
+  S.lay.earned[1] = layEarned(1).add(gain);
+  S.life.prestiges++; S.life.bestStones = N(S.life.bestStones).max(gain);
+  newRun(S, false);
+  ui.gArea = 'a1'; ui.misArea = 'a1'; ui.tab = 'gather'; ui.upView = 'shop';
+  return gain;
+}
+// 新しい周を始める。layer が true（上の層の周回）のときは、賢者の石と石の強化もなくなる
+function newRun(o, layer) {
   recordCurve();
-  for (const h of S.homs) autoPicks(h);
-  const o = S, n = fresh();
+  for (const h of o.homs) autoPicks(h);
+  const P = id => layer ? 0 : (o.pu[id] || 0);
+  const n = fresh();
   n.prevCurve = o.curve;
   // 周回をまたいで残るもの
-  n.run = o.run + 1; n.mc = o.mc; n.journal = o.journal; n.jread = o.jread; n.pref = o.pref; n.open = o.open; n.newTab = {}; n.stones = o.stones.add(gain); n.pu = o.pu; n.bond = o.bond; n.met = o.met; n.scn = o.scn;
-  n.life = Object.assign({}, o.life, { prestiges: o.life.prestiges + 1, bestStones: N(o.life.bestStones).max(gain) });
-  n.skill = o.skill.mul(Math.min(1, 0.1 + 0.1 * pu('skillKeep')));
+  n.run = o.run + 1; n.mc = o.mc; n.journal = o.journal; n.jread = o.jread; n.pref = o.pref; n.open = o.open; n.newTab = {}; n.bond = o.bond; n.met = o.met; n.scn = o.scn;
+  n.stones = layer ? ZERO : o.stones; n.pu = layer ? {} : o.pu;
+  n.lay = o.lay;
+  n.life = Object.assign({}, o.life);
+  n.skill = layer ? ZERO : o.skill.mul(Math.min(1, 0.1 + 0.1 * P('skillKeep')));
   n.homs = mergeByKind(o.homs);
   n.st.fusions = n.homs.length;
   n.homSeq = o.homSeq;
   n.fav = o.fav;
-  if (pu('keepFame')) n.fame = o.fame;
-  if (pu('keepBook')) { n.reg = Object.assign({}, o.reg); n.st.crafted = Object.assign({}, o.st.crafted); }
-  if (pu('keepRef')) n.ref = Object.assign({}, o.ref);
-  if (pu('autodis')) { n.up.autodis = 1; n.autoDis = o.autoDis; }
-  for (const a of AREAS) n.up['fam_' + a.id] = 5 * pu('famStart');
+  if (P('keepFame')) n.fame = o.fame;
+  if (P('keepBook')) { n.reg = Object.assign({}, o.reg); n.st.crafted = Object.assign({}, o.st.crafted); }
+  if (P('keepRef')) n.ref = Object.assign({}, o.ref);
+  if (P('autodis')) { n.up.autodis = 1; n.autoDis = o.autoDis; }
+  for (const a of AREAS) n.up['fam_' + a.id] = 5 * P('famStart');
   n.created = o.created;
   S = n;
-  ui.gArea = 'a1'; ui.misArea = 'a1'; ui.tab = 'gather'; ui.upView = 'shop';
   refreshReqs();
-  return gain;
 }
 
 // 留守の間に使い魔が働く時間（最大8時間）
@@ -1612,7 +1674,7 @@ function structKey() {
     }
     case 'tools': return `t${ua}|${S.homs.map(h => [h.u, h.lv >= LV_MAX, h.pk.length, KIND_ROLES[h.k].map(r => roleRank(h, r)).join('.')].join(':')).join(',')}|${favKind()}`;
     case 'mission': return `m${ui.misArea}${ua}${S.run}:${MIS.filter(misOpen).length}|${featOpen('req') ? PEOPLE.map(p => { const r = S.reqs[p.id]; return [S.met[p.id] ? 1 : 0, bondLv(p.id), r ? (r.wait ? 'w' + (r.none ? 'n' : '') : r.id + (inv(r.id).gte(r.n) ? 'y' : 'n')) : '-', personUnread(p)].join(''); }).join(',') : ''}`;
-    case 'up': return 'u' + (ui.upView || 'shop') + (ui.upView === 'ach' ? achTotal() : '') + (S.prevCurve.length ? 'p' : '') + S.up.autodis + Object.keys(S.unlocked).join(',') + S.run + JSON.stringify(S.pu);
+    case 'up': return 'u' + S.lay.best + JSON.stringify(S.lay.auto) + (ui.upView || 'shop') + (ui.upView === 'ach' ? achTotal() : '') + (S.prevCurve.length ? 'p' : '') + S.up.autodis + Object.keys(S.unlocked).join(',') + S.run + JSON.stringify(S.pu);
   }
   return ui.tab;
 }
@@ -2131,11 +2193,41 @@ function vAch() {
 }
 
 function vUp() {
-  const views = [['shop', '工房の強化'], ...(featOpen('stone') ? [['stone', '賢者の石']] : []), ['ach', '実績']];
+  const views = [['shop', '工房の強化'], ...(featOpen('stone') ? [['stone', '賢者の石']] : []), ...(layOpen() ? [['lay', '上の層']] : []), ['ach', '実績']];
   if (!views.some(([k]) => k === ui.upView)) ui.upView = 'shop';
   const seg = views.map(([k, n]) => `<button type="button" data-act="upview" data-id="${k}" aria-pressed="${ui.upView === k}">${n}</button>`).join('');
-  return `${views.length > 1 ? `<div class="seg full" role="group" aria-label="強化の種類">${seg}</div>` : ''}${ui.upView === 'stone' ? vStone() : ui.upView === 'ach' ? vAch() : vShop()}`;
+  return `${views.length > 1 ? `<div class="seg full" role="group" aria-label="強化の種類">${seg}</div>` : ''}${ui.upView === 'stone' ? vStone() : ui.upView === 'lay' ? vLay() : ui.upView === 'ach' ? vAch() : vShop()}`;
 }
+// 上の層の画面は、一度周回したら出す
+const layOpen = () => S.life.prestiges >= 1 || S.lay.best >= 2;
+function vLay() {
+  const top = S.lay.best + 1;
+  const autoIds = [];
+  for (let k = 2; k <= S.lay.best; k++) autoIds.push([layPerk(k)[0], layPerk(k)[1], k]);
+  const autos = autoIds.map(([id, txt, k]) => `<div class="row1"><div class="r1main"><span class="nm">${esc(txt)}</span><span class="meta">第${k}層で開いた</span></div>
+    <button class="btn sm${autoOn(id) ? ' pri' : ''}" type="button" data-act="auto" data-id="${id}" aria-pressed="${autoOn(id)}">${autoOn(id) ? 'オン' : 'オフ'}</button></div>`).join('');
+  const stoneRule = autoOpen('stone') ? `<div class="row-between small"><span>自動で周回するのは、手に入る賢者の石が</span></div>
+    <div class="seg full" role="group" aria-label="自動で周回する目安">${[[0, '1個でも'], [1, '持っている数以上'], [10, '持っている数の10倍以上']].map(([v, n]) => `<button type="button" data-act="stonex" data-id="${v}" aria-pressed="${(S.lay.auto.stoneX || 0) === v}">${n}</button>`).join('')}</div>` : '';
+  const layers = [];
+  for (let k = 2; k <= top; k++) {
+    const lower = layName(k - 1), perk = layPerk(k), reached = k <= S.lay.best;
+    layers.push(`<div class="panel">
+      <div class="row-between"><h3>第${k}層</h3><span class="small muted">${reached ? `周回 ${fmt(S.lay.resets[k] || 0)}回` : 'まだ届いていない'}</span></div>
+      <div class="row-between"><span>持っている${layName(k)}</span><b class="q">${tx(() => fmt(layPts(k)))} 個</b></div>
+      <div class="row-between small"><span class="muted">効果</span><span>マナ ${tx(() => fmtX(layBoost(k).pow(2)))}　${esc(lower)} ${tx(() => fmtX(layBoost(k)))}</span></div>
+      <div class="row-between small"><span class="muted">この層へ向けて集めた${esc(lower)}</span><span>${tx(() => fmt(layEarned(k - 1)))} / ${fmt(LAY_NEED)}</span></div>
+      <div class="prog"><i ${wd(() => Math.min(1, Math.max(0, layEarned(k - 1).log10()) / Math.log10(LAY_NEED)) * 100)}></i></div>
+      <p class="small">${reached ? '開いた便利さ' : '届くと開く便利さ'}: ${esc(perk[1])}</p>
+      <div class="row-between"><span class="small">手に入る${layName(k)}</span><b class="q">${tx(() => fmt(layGain(k)))} 個</b></div>
+      <div class="acts">${confirmBtn('pri', `data-act="layreset" data-id="${k}" ${dz(() => layGain(k).lt(1))}`, `第${k}層へ進む <small>下の層は最初から</small>`, 'もう一度タップで進む')}</div>
+    </div>`);
+  }
+  return `<section class="area-head"><span class="eyebrow">いま届いている層: 第${S.lay.best}層</span><h2>上の層</h2>
+    ${help('lay', `<p>賢者の石を第1層として、その上に層が限りなく続きます。1つ下の層の石を ${fmt(LAY_NEED)} 個集めると、上の層へ進めます。集めた数が多いほど、手に入る石が増えます。</p><p>上の層へ進むと、それより下の層は最初からになります（いまの周、賢者の石と石の強化、下の層の石）。相棒の道のランク、町の人との仲、実績、ノート、ミッションの報酬は残ります。</p><p>持っている石は、マナを大きく増やし、1つ下の層の石も多く手に入るようにします。層に初めて届くたびに、便利さが1つ開きます。</p>`)}</section>
+  ${autos ? `<div class="panel"><h3>自動</h3><div class="list tight">${autos}</div>${stoneRule}</div>` : ''}
+  ${layers.reverse().join('')}`;
+}
+
 function vStone() {
   const mc = () => missingCost(STONE_IN, 1);
   const pus = PUS.map(p => {
@@ -2166,7 +2258,7 @@ function vStone() {
     <p class="small">残るもの: ミッションの報酬、相棒の道のランク、熟練の一部、ノート（くわしくは上の「説明」）</p>
     <div class="acts">${confirmBtn('pri', `data-act="prestige" ${dz(() => { const c = mc(); return c === null || S.mana.lt(c); })}`, `錬成して周回する <small>${tx(() => { const c = mc(); return c === null ? '未登録の材料あり' : c.gt(0) ? '不足分 ' + fmt(c) + ' マナ' : '手持ちで足ります'; })}</small>`, 'もう一度タップで周回')}</div>
   </div>
-  <h3>賢者の石で習得する強化</h3>
+  <div class="row-between"><h3>賢者の石で習得する強化</h3><button class="btn sm" type="button" data-act="buypumax" ${dz(() => !PUS.some(p => (p.max === undefined || pu(p.id) < p.max) && S.stones.gte(p.cost(pu(p.id)))))}>石で買えるだけ</button></div>
   <div class="list tight">${pus}</div>`;
 }
 function vShop() {
@@ -2246,6 +2338,10 @@ main.addEventListener('click', e => {
     case 'buy': buy(id); break;
     case 'upview': ui.upView = id; break;
     case 'buypu': if (buyPu(id)) toast(`「${PU[id].name}」を習得しました`); break;
+    case 'buypumax': { const n = buyPuMax(); if (n) toast(`賢者の石の強化を${fmt(n)}回習得しました`); break; }
+    case 'auto': { S.lay.auto[id] = !autoOn(id); break; }
+    case 'stonex': { S.lay.auto.stoneX = Number(id); break; }
+    case 'layreset': { if (!armed(b)) return; const k = Number(id), r = layReset(k); if (r) { ui.gArea = 'a1'; ui.misArea = 'a1'; ui.upView = 'lay'; setTabs(); celebrate(`第${k}層`, `${layName(k)} +${fmt(r.g)}個`, r.first ? `新しく開いた: ${layPerk(k)[1]}` : '下の層は最初からになりました', 'var(--r4)'); } break; }
     case 'prestige': { if (!armed(b)) return; const g = prestige(); if (g) { setTabs(); checkJournal(); celebrate('春のはじまり', `${S.run}周目`, `賢者の石 +${fmt(g)}個。古本屋の店主「${storeLine(S.run)}」`, 'var(--r4)'); const fk = favKind(); if (fk) celebrate('育ち直し', S.homs.map(h => KIND[h.k].name).join('・'), '相棒は Lv1 から育ち直します。道のランクはそのまま残ります', 'var(--mana)', homSrc(fk, 1)); window.scrollTo(0, 0); } break; }
     case 'buymax': { const n = buy(id, Infinity); if (n > 1) toast(`${UP[id].name}を${fmt(n)}レベル上げました`); break; }
   }
@@ -2525,6 +2621,46 @@ document.getElementById('resetBtn').addEventListener('click', e => {
 let lastTick = Date.now();
 const acc = {};
 let frame = 0;
+// 上の層で開いた自動の作業（1秒ごと）
+function runAutos() {
+  if (autoOn('mis')) {
+    for (const a of AREAS) if (!S.unlocked[a.id] && a.unlock && (canUnlock(a.id) || S.mana.gte(a.unlock.brute))) { if (!canUnlock(a.id)) S.mana = S.mana.sub(a.unlock.brute); unlock(a.id); }
+    for (const p of PROC) if (S.unlocked[p.area] && !procOn(p)) { if (canMake(p.in) >= 1 || fillMissing(p.in, 1)) craft(p, 1); }
+    for (let rep = 0; rep < 3; rep++) for (const m of MIS) {
+      if (!S.unlocked[m.area] || !misOpen(m)) continue;
+      if (!ready(m) && m.deliver) fillMissing({ [m.deliver]: m.goal }, 1);
+      if (ready(m)) { if (m.deliver) takeItem(m.deliver, m.goal); complete(m, '自動'); }
+      else if (S.mana.gte(m.brute)) { S.mana = S.mana.sub(m.brute); complete(m, '自動で押し通した'); }
+    }
+  }
+  if (autoOn('req')) for (const p of PEOPLE) { const q = S.reqs[p.id]; if (!S.met[p.id] || !q || q.wait) continue; if (inv(q.id).gte(q.n) || fillMissing({ [q.id]: q.n }, 1)) deliverReq(p.id); }
+  if (autoOn('up')) {
+    if (!S.up.autodis) buy('autodis');
+    const ids = ['tool', 'furnace', 'eye', ...unlockedAreas().map(a => 'fam_' + a.id)];
+    for (let i = 0; i < 40; i++) {
+      const u = ids.map(id => UP[id]).sort((a, b) => upCost(a, S.up[a.id]).cmp(upCost(b, S.up[b.id])))[0];
+      if (!buy(u.id, Math.max(1, Math.floor(upMaxN(u, S.up[u.id]) / 3)))) break;
+    }
+  }
+  if (autoOn('pu')) buyPuMax();
+  if (autoOn('stone') && S.unlocked.a3) {
+    const need = S.lay.auto.stoneX || 0, c = missingCost(STONE_IN, 1);
+    if (c !== null && S.mana.gte(c) && stoneGain().gte(S.stones.mul(need).max(1))) {
+      const fu = fxQuiet, kt = ui.tab, ku = ui.upView, kg = ui.gArea; fxQuiet = true;
+      try { prestige(); } finally { fxQuiet = fu; }
+      ui.tab = kt; ui.upView = ku; if (S.unlocked[kg]) ui.gArea = kg;
+      if (autoOn('pu')) buyPuMax();
+      toast(`自動で周回しました（${S.run}周目）`, 2500);
+      render(); return;
+    }
+  }
+  for (let k = S.lay.best; k >= 7; k--) {
+    const j = k - 5;
+    if (!autoOn('lay' + j) || j > S.lay.best + 1) continue;
+    const g = layGain(j);
+    if (g.gte(1) && g.gte(layPts(j))) { layReset(j); toast(`自動で${layName(j)}を集めて第${j}層へ進みました`, 2500); render(); return; }
+  }
+}
 function tick() {
   const now = Date.now();
   const dt = (now - lastTick) / 1000;
@@ -2542,7 +2678,7 @@ function tick() {
     }
   }
   if (frame % 5 === 0 || dt > 5) processAuto();
-  if (frame % 10 === 0) { checkPeople(); refreshReqs(); checkJournal(); recordCurve(); checkAch(); }
+  if (frame % 10 === 0) { checkPeople(); refreshReqs(); checkJournal(); recordCurve(); checkAch(); runAutos(); }
   if (frame % 3 === 0) checkFeats(false);
   if (frame % 5 === 0) buddyIdle();
   if (++frame % 2 === 0 || dt > 5) update();

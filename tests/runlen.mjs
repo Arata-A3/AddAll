@@ -1,4 +1,5 @@
 // 1周の長さを測る（ゲームの中身は変えない）。使い方: node tests/runlen.mjs [周回数=4] [画面を見る間隔の秒=5] [タップ/秒=0]
+// 層まで測る: node tests/runlen.mjs lay [時間=24] [画面を見る間隔の秒=60]
 // ヘッドレス Chrome でゲームを開き、時計を止めて、自動で遊ぶ手順を時間を早送りして動かす。
 // 遊び方の前提: 決まった間隔で画面を見て、買える強化を効率の良い順に買い、手持ちのマナの25%以内で済むものは
 // 押し通す・生成する。周回できるようになったらすぐ周回し、賢者の石は安いものから使う。
@@ -9,7 +10,7 @@ import { join, extname, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-const RUNS = Number(process.argv[2] || 4), LOOK = Number(process.argv[3] || 5), TPS = Number(process.argv[4] || 0);
+const RUNS = Number(process.argv[2]) || 4, LOOK = Number(process.argv[3] || 5), TPS = Number(process.argv[4] || 0);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const server = createServer((req, res) => {
@@ -97,11 +98,35 @@ await ev(`window.__E(${JSON.stringify(`(() => {
     mis: MIS.filter(m => !misOpen(m)).length, homs: S.homs.map(h => h.k + h.lv).join(' '), stones: big(stoneGain()), up: JSON.stringify(S.up), bad: [S.mana, S.stones, S.skill, incomeRate()].some(x => !isFinite(x.e) || Number.isNaN(x.m)) });
   window.doPrestige = () => {
     const g = prestige(); S.runAt = VT;
-    for (let n = 0; n < 5000; n++) { const c = PUS.filter(p => (p.max === undefined || pu(p.id) < p.max) && S.stones.gte(p.cost(pu(p.id)))).sort((a, b) => a.cost(pu(a.id)) - b.cost(pu(b.id)))[0]; if (!c) break; buyPu(c.id); }
+    buyPuMax();
     return { g: big(g), pu: JSON.stringify(S.pu) };
   };
+  // 層まで遊ぶ: 開いた自動はゲームのものを使い、まだ自動でない周回と層は、できるようになったらすぐ進む
+  let elapsed = 0;
+  window.layStep = (look) => {
+    simStep(5, 0, look); elapsed += 5;
+    runAutos();
+    if (!autoOn('stone') && canStone()) doPrestige();
+    for (let k = S.lay.best + 1; k >= 2; k--) {
+      if (k <= S.lay.best - 5 + 0 && autoOn('lay' + k)) continue;
+      const g = layGain(k);
+      if (g.gte(1) && g.gte(layPts(k).max(1))) { layReset(k); break; }
+    }
+    return S.lay.best;
+  };
+  window.laySnap = () => ({ h: elapsed / 3600, best: S.lay.best, runs: S.life.prestiges, mana: big(S.mana), pts: Object.keys(S.lay.pts).map(k => k + ':' + big(S.lay.pts[k])).join(' '), e1: big(layEarned(1)) });
   return 1;
 })()`)})`);
+if (process.argv[2] === 'lay') {
+  const HOURS = Number(process.argv[3] || 24), L = Number(process.argv[4] || 60);
+  let last = 1, nextH = 1;
+  for (;;) {
+    const r = await ev(`window.__E(${JSON.stringify(`(() => { const b0 = S.lay.best; for (let i = 0; i < 72; i++) { const b = layStep(${L}); if (b !== b0) return laySnap(); } return laySnap(); })()`)})`);
+    if (r.best !== last || r.h >= nextH) { console.log(`${r.h.toFixed(2)}時間: 第${r.best}層　周回 ${r.runs}回　マナ ${r.mana}　層の石 ${r.pts || '-'}　第2層へ向けた賢者の石 ${r.e1}`); last = r.best; while (nextH <= r.h) nextH *= 2; }
+    if (r.h >= HOURS) break;
+  }
+  ws.close(); chrome.kill(); server.close(); process.exit(0);
+}
 
 const fmtH = h => `${Math.floor(h)}時間${String(Math.round((h % 1) * 60)).padStart(2, '0')}分`;
 const CAP = 72 * 3600, DT = 5;
