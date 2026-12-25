@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>棚を埋める - AddAll試作</title>
+<script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="common.css?v=0.1">
+<style>
+.pick { width: 100%; padding: 18px; font-size: 18px; border-radius: 14px; }
+.shelf { display: flex; flex-direction: column; gap: 8px; }
+.srow { border-radius: 12px; padding: 6px; background: var(--surface2); }
+.srow.done { background: var(--gold-soft); box-shadow: 0 0 0 2px var(--gold) inset; }
+.srow .lab { font-size: 12px; color: var(--muted); margin: 0 2px 4px; display: flex; justify-content: space-between; }
+.slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+.slot { aspect-ratio: 1; border-radius: 10px; border: none; padding: 3px; background: var(--surface); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; line-height: 1.2; text-align: center; position: relative; }
+.slot.unk { color: var(--muted); background: transparent; border: 1px dashed var(--line); }
+.slot[aria-pressed="true"] { outline: 2px solid var(--mana); }
+.ringq { width: 30px; height: 30px; border-radius: 50%; background: conic-gradient(var(--c, var(--mana)) calc(var(--q) * 1%), var(--surface2) 0); display: grid; place-items: center; }
+.ringq::after { content: ''; width: 22px; height: 22px; border-radius: 50%; background: var(--surface); }
+.slot.perfect { background: var(--gold-soft); }
+.slot.perfect .ringq { --c: var(--gold); }
+.slot .nm { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.slot.new::before { content: ''; position: absolute; inset: 0; border-radius: 10px; box-shadow: 0 0 0 2px var(--gold); animation: glow 1s ease-out 2; }
+@keyframes glow { 50% { box-shadow: 0 0 12px 3px var(--gold); } }
+.ups { display: grid; gap: 6px; }
+.ups .btn { display: flex; justify-content: space-between; gap: 8px; text-align: left; font-weight: 400; }
+.ups .btn b { white-space: nowrap; }
+.detail .row { flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="row" style="margin-bottom:8px"><span>マナ <b class="num" id="mana">0</b></span><span class="grow"></span><span class="muted">棚 <span class="num" id="filled">0</span> 個</span></div>
+    <button class="btn main pick" type="button" id="pick">拾う</button>
+    <div class="muted" id="rate" style="margin-top:6px"></div>
+  </div>
+  <div class="card detail" id="detail" hidden></div>
+  <div class="card"><h2>棚</h2><div class="shelf" id="shelf"></div></div>
+  <div class="card"><h2>強化</h2><div class="ups" id="ups"></div></div>
+</div>
+<script src="version-history.js?v=0.1"></script>
+<script src="common.js?v=0.1"></script>
+<script>
+'use strict';
+const NAMES = ['小石', '枯れ枝', '雑草', '粘土', '貝殻', '銅鉱石', '薬草', '鉄鉱石', '水晶片', '銀鉱石', '月見草', '光る苔', '琥珀', '古木の芯', '祠の石',
+  '隕鉄', '化石', '金の粒', '真珠', '翡翠', '星の砂', '竜の鱗', '賢者の砂', '原初の結晶', '虹の雫'];
+const name = i => i < NAMES.length ? NAMES[i] : `第${Math.floor(i / 5) + 1}段の結晶 ${i % 5 + 1}`;
+const value = i => 2 * Math.pow(1.25, i);
+const PER_ROW = 5;
+
+const { S, reset } = P.store('addall.proto.shelf', () => ({ mana: 0, q: {}, rows: 1, up: { hand: 0, help: 0, eye: 0 }, picks: 0 }));
+
+const UPS = [
+  { id: 'hand', name: '両手で拾う', desc: l => `1 回で拾う数 ${1 + l} → ${2 + l} 個`, cost: l => 15 * Math.pow(2, l) },
+  { id: 'help', name: '手伝い', desc: l => `ひとりでに拾う数 毎秒 ${fmtD(0.5 * l)} → ${fmtD(0.5 * (l + 1))} 個`, cost: l => 40 * Math.pow(2.2, l) },
+  { id: 'eye', name: '目利き', desc: l => l >= 10 ? '上がりきりました' : `珍しいものが見つかりやすくなる`, cost: l => l >= 10 ? Infinity : 120 * Math.pow(3, l) },
+];
+const fmtD = n => (Math.round(n * 10) / 10).toString();
+const rowDone = r => { for (let j = 0; j < PER_ROW; j++) if ((S.q[r * PER_ROW + j] || 0) < 100) return false; return true; };
+const perTap = () => 1 + S.up.hand;
+const perSec = () => 0.5 * S.up.help;
+const luck = () => 0.68 + 0.025 * S.up.eye;
+
+// 拾えるのは、開いている棚の上 2 段の品。上の段ほど出にくい
+function pool() {
+  const lo = Math.max(0, S.rows - 2) * PER_ROW, hi = S.rows * PER_ROW;
+  const ids = [], w = [];
+  for (let i = lo; i < hi; i++) { ids.push(i); w.push(Math.pow(luck(), i - lo)); }
+  const sum = w.reduce((a, b) => a + b, 0);
+  return ids.map((id, k) => [id, w[k] / sum]);
+}
+
+// 同じ品を棚の品に融合する。品質は 100% に近づくほど上がりにくい
+function fuseOne(i, n) {
+  let q = S.q[i];
+  let extra = 0;
+  if (q === undefined) { q = 10; n--; found(i); }
+  // 上の段ほど、1 個で上がる品質が小さい
+  const slow = 1 + Math.floor(i / PER_ROW) * 0.25;
+  for (; n > 0 && q < 100; n--) { q = q + ((100 - q) * 0.1 + 0.5) / slow; if (q > 99.9) q = 100; }
+  extra = n;
+  const was = S.q[i] || 0;
+  S.q[i] = q;
+  if (q >= 100 && was < 100) perfect(i);
+  return extra;
+}
+let newSlot = -1;
+function found(i) {
+  newSlot = i;
+  P.toast(`新発見: ${name(i)}`, 'gold');
+}
+function perfect(i) {
+  const r = Math.floor(i / PER_ROW);
+  P.toast(`${name(i)}が完璧に`, 'gold');
+  if (rowDone(r)) P.toast(`${r + 1} 段目が完成`, 'gold');
+}
+// いちばん上の段がすべて完璧になると、次の段が開く
+function openRows() {
+  while (rowDone(S.rows - 1)) { S.rows++; P.toast(`${S.rows} 段目の棚が開きました`); }
+}
+
+// n 個拾う。数が多いときは割合で配る
+function gather(n, from) {
+  let mana = 0;
+  const got = [];
+  for (const [id, p] of pool()) {
+    const e = n * p;
+    const c = Math.floor(e) + (Math.random() < e % 1 ? 1 : 0);
+    if (!c) continue;
+    const extra = fuseOne(id, c);
+    mana += value(id) * (0.5 * (c - extra) + 2 * extra);
+    got.push(id);
+  }
+  S.mana += mana; S.picks += n;
+  openRows();
+  if (from && got.length) P.pop(from, `${name(got[got.length - 1])}${got.length > 1 ? ' ほか' : ''} +${P.fmt(mana)}`, 'var(--mana)');
+  return mana;
+}
+
+let autoAcc = 0;
+function tick(dt) {
+  autoAcc += perSec() * dt;
+  if (autoAcc >= 1) { const n = Math.floor(autoAcc); autoAcc -= n; gather(n); }
+}
+
+const $ = id => document.getElementById(id);
+let sel = -1;
+$('pick').addEventListener('click', e => { gather(perTap(), { x: e.clientX, y: e.clientY - 20 }); draw(); });
+$('shelf').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (!b) return; const i = +b.dataset.i; sel = sel === i ? -1 : i; draw(); });
+$('detail').addEventListener('click', e => {
+  const b = e.target.closest('[data-pull]');
+  if (!b) return;
+  const n = +b.dataset.pull, c = value(sel) * 20 * n;
+  if (S.mana < c) return;
+  S.mana -= c;
+  const before = S.q[sel];
+  fuseOne(sel, n);
+  P.pop(b, `${P.pct(before)} → ${P.pct(S.q[sel])}`, 'var(--gold)');
+  draw();
+});
+$('ups').addEventListener('click', e => {
+  const b = e.target.closest('[data-up]'); if (!b) return;
+  const u = UPS.find(x => x.id === b.dataset.up), c = u.cost(S.up[u.id]);
+  if (S.mana < c) return;
+  S.mana -= c; S.up[u.id]++; draw();
+});
+
+function draw() {
+  $('mana').textContent = P.fmt(S.mana);
+  $('filled').textContent = Object.keys(S.q).length;
+  $('pick').textContent = `拾う ×${P.fmt(perTap())}`;
+  $('rate').textContent = perSec() > 0 ? `手伝いが毎秒 ${P.fmt(perSec())} 個拾っています` : '';
+  let h = '';
+  for (let r = S.rows; r >= 0; r--) {
+    const open = r < S.rows;
+    h += `<div class="srow ${open && rowDone(r) ? 'done' : ''}"><div class="lab"><span>${r + 1} 段目</span><span>${open && rowDone(r) ? '完成' : r === S.rows - 1 ? 'すべて完璧にすると次の段' : ''}</span></div><div class="slots">`;
+    for (let j = 0; j < PER_ROW; j++) {
+      const i = r * PER_ROW + j, q = S.q[i];
+      if (!open || q === undefined) h += `<div class="slot unk">？</div>`;
+      else h += `<button type="button" class="slot ${q >= 100 ? 'perfect' : ''} ${i === newSlot ? 'new' : ''}" data-i="${i}" aria-pressed="${i === sel}" aria-label="${name(i)}"><span class="ringq" style="--q:${q}"></span><span class="nm">${name(i)}</span></button>`;
+    }
+    h += '</div></div>';
+  }
+  if (h !== lastShelf && !P.busy()) { $('shelf').innerHTML = h; lastShelf = h; }
+  newSlot = -1;
+  const d = $('detail');
+  let dh = '';
+  if (sel >= 0 && S.q[sel] !== undefined) {
+    const c = value(sel) * 20;
+    const q = S.q[sel];
+    dh = `<div class="row"><b class="grow">${name(sel)}</b><span class="muted">品質 ${P.pct(q)}</span></div>
+      <div class="bar ${q >= 100 ? 'gold' : ''}" style="margin:6px 0 8px"><i style="width:${q}%"></i></div>
+      ${q >= 100 ? '<div class="muted">完璧です。拾うと多めのマナになります</div>' : `<div class="row"><span class="muted grow">マナから取り出して融合</span><button class="btn" type="button" data-pull="1" ${S.mana < c ? 'disabled' : ''}>1 個 ${P.fmt(c)}</button><button class="btn" type="button" data-pull="10" ${S.mana < c * 10 ? 'disabled' : ''}>10 個 ${P.fmt(c * 10)}</button></div>`}`;
+  }
+  d.hidden = !dh;
+  if (dh !== d.dataset.h && !P.busy()) { d.innerHTML = dh; d.dataset.h = dh; }
+  const uh = UPS.map(u => {
+    const l = S.up[u.id], c = u.cost(l);
+    return `<button class="btn" type="button" data-up="${u.id}" ${S.mana < c ? 'disabled' : ''}><span><b>${u.name}</b><br><span class="muted">${u.desc(l)}</span></span><b class="num">${isFinite(c) ? P.fmt(c) : ''}</b></button>`;
+  }).join('');
+  if (uh !== lastUps && !P.busy()) { $('ups').innerHTML = uh; lastUps = uh; }
+}
+let lastShelf = '', lastUps = '';
+
+P.header({ title: '棚を埋める', reset });
+P.loop(200, tick, draw);
+draw();
+</script>
+</body>
+</html>

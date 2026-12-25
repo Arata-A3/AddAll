@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AddAll試作</title>
+<meta name="description" content="AddAll の作り直しに向けた、遊びの芯を見比べる小さな試作を集めたゲーム。">
+<script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
+<link rel="manifest" href="manifest.webmanifest?v=0.1">
+<link rel="icon" href="../icon.svg?v=0.1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png?v=0.1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AddAll試作">
+<link rel="stylesheet" href="common.css?v=0.1">
+<style>
+.go { display: flex; gap: 12px; align-items: center; text-decoration: none; color: inherit; }
+.go .ic { width: 46px; height: 46px; border-radius: 12px; background: var(--mana-soft); color: var(--mana); display: grid; place-items: center; flex: none; }
+.go .ic .ico { width: 26px; height: 26px; }
+.go b { font-size: 16px; }
+.go:active { opacity: .7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="card go" href="tower.html"><span class="ic" data-icon="tower"></span><span><b>1. 限りない塔</b><br><span class="muted">強くなる敵を 1 階ずつ押し進む。手に入れた装備は融合して完璧に近づけ、マナで取り出せる</span></span></a>
+  <a class="card go" href="shelf.html"><span class="ic" data-icon="shelf"></span><span><b>2. 棚を埋める</b><br><span class="muted">拾ったものを棚に並べ、同じものを重ねて完璧に。1 段そろうと次の段が開く</span></span></a>
+  <a class="card go" href="orders.html"><span class="ic" data-icon="shop"></span><span><b>3. 注文をさばく</b><br><span class="muted">材料を採って作り、注文を届ける。足りない分はマナで取り出せる。店の格が上がると注文が大きくなる</span></span></a>
+  <p class="muted">どれも 5〜10 分ほど遊べます。</p>
+  <a class="card go" href="../"><span class="ic" data-icon="back"></span><span><b>今の AddAll へ</b></span></a>
+</div>
+<script src="version-history.js?v=0.1"></script>
+<script src="common.js?v=0.1"></script>
+<script>
+P.header({ title: 'AddAll試作', back: '../' });
+document.querySelector('.top a').setAttribute('aria-label', '今の AddAll へ戻る');
+P.fillIcons();
+</script>
+</body>
+</html>

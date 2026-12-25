@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>注文をさばく - AddAll試作</title>
+<script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="common.css?v=0.1">
+<style>
+.gather { width: 100%; padding: 16px; font-size: 17px; border-radius: 14px; }
+.order { border-top: 1px solid var(--line); padding: 8px 0; }
+.order:first-of-type { border-top: none; padding-top: 0; }
+.order .t { font-weight: 700; }
+.order .btn { white-space: nowrap; }
+.order.go { animation: done .5s ease-out; }
+@keyframes done { 40% { background: var(--ok-soft); } }
+.inv { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 10px; align-items: center; font-size: 14px; }
+.inv .r { grid-column: 1 / 4; font-size: 12px; color: var(--muted); margin-top: -4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.inv .btn { padding: 4px 10px; font-size: 13px; }
+.ups { display: grid; gap: 6px; }
+.ups .btn { display: flex; justify-content: space-between; gap: 8px; text-align: left; font-weight: 400; }
+.rank { display: flex; align-items: baseline; gap: 6px; }
+.rank b { font-size: 26px; line-height: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="row" style="margin-bottom:6px"><div class="rank grow"><span class="muted">店の格</span><b class="num" id="rank">1</b></div><span>マナ <b class="num" id="mana">0</b></span></div>
+    <div class="bar" style="margin-bottom:4px"><i id="xp"></i></div>
+    <div class="muted" id="xpT" style="margin-bottom:10px"></div>
+    <button class="btn main gather" type="button" id="gather">材料を採る</button>
+    <div class="muted" id="rate" style="margin-top:6px"></div>
+  </div>
+  <div class="card"><h2>注文</h2><div id="orders"></div></div>
+  <div class="card"><h2>倉庫</h2><div class="muted" style="margin-bottom:6px">一度手に入れたものは、足りないときにマナから取り出して使います</div><div class="inv" id="inv"></div></div>
+  <div class="card"><h2>強化</h2><div class="ups" id="ups"></div></div>
+</div>
+<script src="version-history.js?v=0.1"></script>
+<script src="common.js?v=0.1"></script>
+<script>
+'use strict';
+// 材料: [id, 名前, 価値, 開く格]
+const RAWS = [['wood', '木', 1, 1], ['stone', '石', 2, 1], ['iron', '鉄', 6, 2], ['copper', '銅', 15, 4], ['silver', '銀', 40, 6], ['gold', '金', 100, 8], ['crystal', '水晶', 250, 10], ['star', '星鉄', 700, 13]];
+// 品: [id, 名前, 材料]
+const RECIPES = [
+  ['stick', '木の棒', { wood: 2 }], ['axe', '石の斧', { stick: 1, stone: 2 }], ['nail', '鉄の釘', { iron: 2 }], ['crate', '木箱', { wood: 4, nail: 1 }],
+  ['sword', '鉄の剣', { iron: 3, stick: 1 }], ['pot', '銅の鍋', { copper: 3, nail: 1 }], ['ring', '銀の指輪', { silver: 2, copper: 1 }],
+  ['crown', '金の冠', { gold: 3, ring: 1 }], ['staff', '水晶の杖', { crystal: 2, gold: 1, stick: 2 }], ['blade', '星の剣', { star: 3, staff: 1, sword: 1 }],
+];
+const IT = {};
+RAWS.forEach(([id, name, v, rank], k) => { IT[id] = { id, name, v, rank, raw: true, ord: k }; });
+RECIPES.forEach(([id, name, ins], k) => {
+  const v = Object.entries(ins).reduce((a, [i, c]) => a + IT[i].v * c, 0) * 1.25;
+  const rank = Math.max(...Object.keys(ins).map(i => IT[i].rank));
+  IT[id] = { id, name, ins, v, rank, ord: 100 + k };
+});
+const PULL = 1.6;   // 取り出すときは価値の 1.6 倍のマナ
+const PAY = 1.5;    // 注文の報酬は価値の 1.5 倍（格で増える）
+
+const { S, reset } = P.store('addall.proto.orders', () => ({ mana: 0, rank: 1, xp: 0, inv: {}, seen: {}, orders: [], up: { hand: 0, help: 0 }, done: 0 }));
+
+const UPS = [
+  { id: 'hand', name: 'かごを大きく', desc: l => `1 回で採る数 ${1 + l} → ${2 + l} 個`, cost: l => 10 * Math.pow(1.9, l) },
+  { id: 'help', name: '弟子', desc: l => `ひとりでに採る数 毎秒 ${(0.5 * l).toFixed(1)} → ${(0.5 * (l + 1)).toFixed(1)} 個`, cost: l => 30 * Math.pow(2, l) },
+];
+const perTap = () => 1 + S.up.hand;
+const perSec = () => 0.5 * S.up.help;
+const xpNeed = () => 2 + S.rank;
+const open = it => it.rank <= S.rank;
+const has = id => S.inv[id] || 0;
+function add(id, n) { S.inv[id] = has(id) + n; if (!S.seen[id]) { S.seen[id] = 1; if (S.done || id !== 'wood') P.toast(`新しく手に入れた: ${IT[id].name}`); } }
+
+// 採れる材料は、安いものほど多い
+function gather(n, from) {
+  const raws = Object.values(IT).filter(it => it.raw && open(it));
+  const w = raws.map(it => 1 / Math.pow(it.v, 0.6)), sum = w.reduce((a, b) => a + b, 0);
+  const got = [];
+  raws.forEach((it, k) => {
+    const e = n * w[k] / sum, c = Math.floor(e) + (Math.random() < e % 1 ? 1 : 0);
+    if (c) { add(it.id, c); got.push(`${it.name}×${P.fmt(c)}`); }
+  });
+  if (from && got.length) P.pop(from, got.slice(0, 3).join(' '), 'var(--ok)');
+}
+
+// 注文: 開いている品から、新しいものほど出やすい。数は格とともに増える
+function newOrder() {
+  const items = Object.values(IT).filter(it => !it.raw && open(it));
+  const w = items.map((_, k) => Math.pow(1.6, k)), sum = w.reduce((a, b) => a + b, 0);
+  let r = Math.random() * sum, it = items[0];
+  for (let k = 0; k < items.length; k++) { r -= w[k]; if (r <= 0) { it = items[k]; break; } }
+  const n = Math.max(1, Math.round(3 * Math.pow(1.25, S.rank - 1) * (0.7 + Math.random() * 0.6)));
+  return { id: it.id, n };
+}
+const reward = o => IT[o.id].v * o.n * PAY * (1 + 0.05 * (S.rank - 1));
+function fillOrders() { while (S.orders.length < 3) S.orders.push(newOrder()); }
+
+// 注文を満たす段取り: 倉庫にあれば使い、品は材料から作り、足りない材料はマナで取り出す
+function plan(id, n) {
+  const inv = Object.assign({}, S.inv);
+  let cost = 0;
+  const take = (i, c) => {
+    const use = Math.min(inv[i] || 0, c);
+    inv[i] = (inv[i] || 0) - use; c -= use;
+    if (!c) return;
+    if (IT[i].raw) cost += IT[i].v * PULL * c;
+    else for (const [j, k] of Object.entries(IT[i].ins)) take(j, k * c);
+  };
+  take(id, n);
+  return { inv, cost, enough: (S.inv[id] || 0) >= n };
+}
+function deliver(k) {
+  const o = S.orders[k];
+  const p = plan(o.id, o.n);
+  if (p.cost > S.mana) return false;
+  S.mana -= p.cost;
+  S.inv = p.inv;
+  if (!S.seen[o.id]) S.seen[o.id] = 1;
+  const r = reward(o);
+  S.mana += r; S.done++; S.xp++;
+  S.orders.splice(k, 1);
+  if (S.xp >= xpNeed()) {
+    S.xp = 0; S.rank++;
+    const opened = Object.values(IT).filter(it => it.rank === S.rank).map(it => it.name);
+    P.toast(`店の格が ${S.rank} に${opened.length ? '。' + opened.join('・') + 'が開きました' : ''}`, 'gold');
+  }
+  fillOrders();
+  return r;
+}
+
+let autoAcc = 0;
+function tick(dt) {
+  autoAcc += perSec() * dt;
+  if (autoAcc >= 1) { const n = Math.floor(autoAcc); autoAcc -= n; gather(n); }
+}
+
+const $ = id => document.getElementById(id);
+$('gather').addEventListener('click', e => { gather(perTap(), { x: e.clientX, y: e.clientY - 20 }); draw(); });
+$('orders').addEventListener('click', e => {
+  const b = e.target.closest('[data-o]'); if (!b) return;
+  const r = deliver(+b.dataset.o);
+  if (r) P.pop(b, '+' + P.fmt(r), 'var(--mana)');
+  draw();
+});
+$('inv').addEventListener('click', e => {
+  const b = e.target.closest('[data-sell]'); if (!b) return;
+  const id = b.dataset.sell, n = has(id);
+  S.mana += IT[id].v * n; S.inv[id] = 0;
+  P.pop(b, '+' + P.fmt(IT[id].v * n), 'var(--mana)');
+  draw();
+});
+$('ups').addEventListener('click', e => {
+  const b = e.target.closest('[data-up]'); if (!b) return;
+  const u = UPS.find(x => x.id === b.dataset.up), c = u.cost(S.up[u.id]);
+  if (S.mana < c) return;
+  S.mana -= c; S.up[u.id]++; draw();
+});
+
+const cache = {};
+function put(id, html) { if (cache[id] !== html && !P.busy()) { $(id).innerHTML = html; cache[id] = html; } }
+function draw() {
+  $('rank').textContent = S.rank; $('mana').textContent = P.fmt(S.mana);
+  $('xp').style.width = S.xp / xpNeed() * 100 + '%';
+  $('xpT').textContent = `あと ${xpNeed() - S.xp} 件の注文で格が上がります`;
+  $('gather').textContent = `材料を採る ×${P.fmt(perTap())}`;
+  $('rate').textContent = perSec() > 0 ? `弟子が毎秒 ${P.fmt(perSec())} 個採っています` : '';
+  put('orders', S.orders.map((o, k) => {
+    const it = IT[o.id], p = plan(o.id, o.n);
+    const label = p.enough ? '納品' : p.cost === 0 ? '作って納品' : `作って納品 不足分 ${P.fmt(p.cost)}`;
+    return `<div class="order"><div class="row"><span class="t grow">${it.name} ×${P.fmt(o.n)}</span><span class="muted">報酬 ${P.fmt(reward(o))}</span></div>
+      <div class="row" style="margin-top:4px"><span class="muted grow">倉庫に ${P.fmt(has(o.id))} 個</span><button class="btn ${p.cost === 0 ? 'main' : ''}" type="button" data-o="${k}" ${p.cost > S.mana ? 'disabled' : ''}>${label}</button></div></div>`;
+  }).join(''));
+  const ids = Object.keys(S.seen).map(id => IT[id]).sort((a, b) => b.v - a.v);
+  put('inv', ids.map(it => `<span>${it.name}</span><span class="num muted">${P.fmt(has(it.id))} 個</span><button class="btn" type="button" data-sell="${it.id}" ${has(it.id) ? '' : 'disabled'}>マナに</button>
+    <div class="r">価値 ${P.fmt(it.v)}${it.ins ? '。' + Object.entries(it.ins).map(([i, c]) => `${IT[i].name}×${c}`).join('・') + 'から作る' : ''}</div>`).join(''));
+  put('ups', UPS.map(u => {
+    const l = S.up[u.id], c = u.cost(l);
+    return `<button class="btn" type="button" data-up="${u.id}" ${S.mana < c ? 'disabled' : ''}><span><b>${u.name}</b><br><span class="muted">${u.desc(l)}</span></span><b class="num">${P.fmt(c)}</b></button>`;
+  }).join(''));
+}
+
+P.header({ title: '注文をさばく', reset });
+S.seen.wood = 1;
+fillOrders();
+P.loop(200, tick, draw);
+draw();
+</script>
+</body>
+</html>
