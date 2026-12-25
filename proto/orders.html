@@ -6,7 +6,7 @@
 <title>注文をさばく - AddAll試作</title>
 <script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="common.css?v=0.2">
+<link rel="stylesheet" href="common.css?v=0.3">
 <style>
 .gather { width: 100%; padding: 16px; font-size: 17px; border-radius: 14px; }
 .order { border-top: 1px solid var(--line); padding: 8px 0; }
@@ -37,8 +37,8 @@
   <div class="card"><h2>倉庫</h2><div class="muted" style="margin-bottom:6px">一度手に入れたものは、足りないときにマナから取り出して使います</div><div class="inv" id="inv"></div></div>
   <div class="card"><h2>強化</h2><div class="ups" id="ups"></div></div>
 </div>
-<script src="version-history.js?v=0.2"></script>
-<script src="common.js?v=0.2"></script>
+<script src="version-history.js?v=0.3"></script>
+<script src="common.js?v=0.3"></script>
 <script>
 'use strict';
 // 材料: [id, 名前, 価値, 開く格]
