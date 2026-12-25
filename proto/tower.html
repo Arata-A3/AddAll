@@ -6,7 +6,7 @@
 <title>限りない塔 - AddAll試作</title>
 <script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="common.css?v=0.1">
+<link rel="stylesheet" href="common.css?v=0.2">
 <style>
 .arena { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .side { border-radius: 12px; padding: 10px; background: var(--surface2); position: relative; user-select: none; }
@@ -49,8 +49,8 @@
   <div class="card"><h2>ミッション</h2><div id="mis"></div></div>
   <div class="card"><h2>図鑑</h2><div class="muted" style="margin-bottom:4px">一度手に入れた装備は、マナで取り出して融合できます</div><div id="dex"></div></div>
 </div>
-<script src="version-history.js?v=0.1"></script>
-<script src="common.js?v=0.1"></script>
+<script src="version-history.js?v=0.2"></script>
+<script src="common.js?v=0.2"></script>
 <script>
 'use strict';
 const KINDS = [

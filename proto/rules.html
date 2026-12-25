@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ルールを書き換える - AddAll試作</title>
+<script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="common.css?v=0.2">
+<style>
+.arena { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.side { border-radius: 12px; padding: 10px; background: var(--surface2); position: relative; }
+.side b.n { display: block; font-size: 13px; color: var(--muted); font-weight: 700; margin-bottom: 2px; }
+.side .st { display: flex; justify-content: space-between; font-size: 14px; }
+.side .st span:last-child { font-weight: 700; font-variant-numeric: tabular-nums; }
+.side.hit { animation: shake .18s; }
+@keyframes shake { 30% { transform: translateX(-3px); } 70% { transform: translateX(3px); } }
+.floor { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
+.floor b { font-size: 28px; line-height: 1; }
+.goal { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 13px; margin-top: 10px; }
+.goal .bar { grid-column: 1 / 3; margin-bottom: 4px; }
+.line { border: 1px solid var(--line); border-radius: 12px; padding: 8px; margin-bottom: 8px; transition: background .2s; }
+.line.fire { background: var(--mana-soft); }
+.line .sent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 4px; font-size: 14px; }
+.slot { border: 1px dashed var(--muted); background: none; border-radius: 8px; padding: 5px 8px; font-size: 14px; color: var(--muted); min-width: 52px; }
+.slot.on { border-style: solid; color: var(--ink); background: var(--surface2); font-weight: 700; }
+.slot.on.keep { background: var(--gold-soft); border-color: var(--gold); }
+.slot[aria-pressed="true"] { outline: 2px solid var(--mana); outline-offset: 1px; }
+.line .now { font-size: 12px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between; gap: 8px; }
+.tray { display: flex; flex-wrap: wrap; gap: 6px; }
+.tray .grp { width: 100%; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.word { border: 1px solid var(--line); background: var(--surface2); border-radius: 8px; padding: 6px 10px; font-size: 14px; font-weight: 700; }
+.word.keep { background: var(--gold-soft); border-color: var(--gold); }
+.word.fit { border-color: var(--mana); box-shadow: 0 0 0 1px var(--mana) inset; }
+.word:disabled { opacity: .35; }
+.word .c { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+.fixed { display: grid; grid-template-columns: 18px 1fr; gap: 6px 8px; font-size: 13px; color: var(--muted); align-items: start; }
+.fixed .ico { width: 16px; height: 16px; margin-top: 2px; }
+.offer { border: 2px solid var(--gold); }
+.offer .tray { margin-top: 8px; }
+.offer .word { padding: 10px 14px; font-size: 15px; }
+.log { font-size: 13px; color: var(--muted); min-height: 3em; }
+.log div:first-child { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card offer" id="offer" hidden></div>
+  <div class="card">
+    <div class="row"><div class="floor grow"><b class="num" id="floor">1</b><span>階</span></div><span class="muted">いちばん上 <span class="num" id="best">1</span> 階</span></div>
+    <div class="arena">
+      <div class="side" id="me"><b class="n">わたし</b><div class="st"><span>体力</span><span id="hp"></span></div><div class="st"><span>攻撃</span><span id="atk"></span></div><div class="st"><span>速さ</span><span id="spd"></span></div></div>
+      <div class="side" id="foe"><b class="n" id="foeName">敵</b><div class="st"><span>体力</span><span id="ehp"></span></div><div class="bar bad" style="margin:4px 0"><i id="ehpBar"></i></div><div class="st"><span>攻撃</span><span id="eatk"></span></div></div>
+    </div>
+    <div class="goal">
+      <span>次の言葉</span><span class="num" id="g1"></span><div class="bar gold"><i id="g1b"></i></div>
+      <span id="g2l">書ける行が増える</span><span class="num" id="g2"></span><div class="bar"><i id="g2b"></i></div>
+    </div>
+    <div class="log" id="log"></div>
+    <button class="btn" type="button" id="restart" style="width:100%;margin-top:6px">1 階からやり直す</button>
+  </div>
+  <div class="card"><h2>書き換えたルール</h2><div id="lines"></div></div>
+  <div class="card"><h2>持っている言葉</h2><div class="tray" id="tray"></div></div>
+  <div class="card" id="permCard" hidden><h2>ずっと残っている強さ</h2><div id="perm" class="muted" style="font-size:14px"></div></div>
+  <div class="card"><h2>決まり</h2><div class="fixed" id="fixed"></div></div>
+</div>
+<script src="version-history.js?v=0.2"></script>
+<script src="common.js?v=0.2"></script>
+<script>
+'use strict';
+// 言葉: いつ（when）・何が（what）・どうなる（how）・残し方（keep）
+const W = {
+  kill: ['when', '敵を倒す'], hit: ['when', '攻撃する'], hurt: ['when', '攻撃を受ける'], sec: ['when', '1 秒たつ'], lose: ['when', '負ける'],
+  atk: ['what', '攻撃'], hp: ['what', '体力'], spd: ['what', '速さ'], ehp: ['what', '敵の体力'], eatk: ['what', '敵の攻撃'],
+  add: ['how', '少し増える'], sub: ['how', '少し減る'], mul: ['how', '1 割増える'], dbl: ['how', '倍になる'], half: ['how', '半分になる'], fl: ['how', '階の数だけ増える'],
+  keep: ['keep', 'ずっと'],
+};
+const TYPES = ['when', 'what', 'how', 'keep'];
+const HOLDER = { when: 'いつ', what: '何が', how: 'どうなる', keep: 'この挑戦だけ' };
+const TYPE_NAME = { when: 'いつ', what: '何が', how: 'どうなる', keep: '残し方' };
+const UNIT = { atk: 1, hp: 5, spd: 0.1, ehp: 5, eatk: 1 };
+const UNIT_NAME = { atk: '', hp: '', spd: ' 回/秒', ehp: '', eatk: '' };
+const BASE = { atk: 2, hp: 30, spd: 1 };
+const SPD_MAX = 20;
+const MILES = [3, 5, 8, 12, 16, 20, 25, 30, 40, 50];
+const mile = k => k < MILES.length ? MILES[k] : 50 + (k - MILES.length + 1) * 10;
+const LINE_AT = [0, 0, 8, 16, 30, 50, 80, 120];   // 行 k が書けるようになる階
+const FOES = ['スライム', 'こうもり', 'ゴブリン', 'おおかみ', '骸骨', 'ゴーレム', '魔術師', '竜の子', '騎士の影', '番人'];
+
+const fresh = () => ({
+  words: { kill: 1, hit: 1, atk: 1, hp: 1, add: 2 },
+  lines: [{ when: 'kill', what: 'hp', how: 'add' }, {}],
+  perm: { atk: [0, 1], hp: [0, 1], spd: [0, 1], ehp: [0, 1], eatk: [0, 1] },
+  best: 1, mk: 0, offers: 0, offer: null, floor: 1, R: null, E: null, loses: 0, kills: 0,
+});
+const { S, reset } = P.store('addall.proto.rules', fresh);
+
+const mf = m => m < 1000 ? String(Math.round(m * 1000) / 1000) : P.fmt(m);
+const lim = v => isNaN(v) ? 0 : Math.max(-1e300, Math.min(1e300, v));
+const permOf = r => (UNIT[r] !== undefined ? S.perm[r] : [0, 1]);
+function newRun() {
+  S.R = {};
+  for (const r of ['atk', 'hp', 'spd']) { const [a, m] = S.perm[r]; S.R[r] = lim((BASE[r] + a) * m); }
+}
+function spawn() {
+  const f = S.floor;
+  const [ha, hm] = S.perm.ehp, [aa, am] = S.perm.eatk;
+  const hp = lim((8 * Math.pow(1.4, f - 1) + ha) * hm);
+  S.E = { hp, max: Math.max(1, hp), atk: lim((Math.pow(1.3, f - 1) + aa) * am), name: FOES[Math.floor((f - 1) / 5) % FOES.length] };
+}
+if (!S.R) newRun();
+if (!S.E) spawn();
+const lineCount = () => LINE_AT.filter(a => S.best >= a).length;
+while (S.lines.length < lineCount()) S.lines.push({});
+
+// 言葉の使っている数
+function used(id) { let n = 0; for (const l of S.lines.slice(0, lineCount())) for (const t of TYPES) if (l[t] === id) n++; return n; }
+const left = id => (S.words[id] || 0) - used(id);
+const complete = l => l.when && l.what && l.how;
+
+// 値の取り出しと書き込み
+function get(r) { if (r === 'ehp') return S.E.hp; if (r === 'eatk') return S.E.atk; return S.R[r]; }
+function set(r, v) { v = lim(v); if (r === 'ehp') { S.E.hp = v; S.E.max = Math.max(S.E.max, v); } else if (r === 'eatk') S.E.atk = v; else S.R[r] = v; }
+// 変化の中身: [足す量, かける量]
+function change(r, how) {
+  const u = UNIT[r];
+  return { add: [u, 1], sub: [-u, 1], fl: [u * S.floor, 1], mul: [0, 1.1], dbl: [0, 2], half: [0, 0.5] }[how];
+}
+function effectText(l) {
+  let [a, m] = change(l.what, l.how);
+  if (l.keep) { a /= 10; m = 1 + (m - 1) / 10; }
+  const v = a ? (a > 0 ? '+' : '−') + P.fmt(Math.abs(a)) + UNIT_NAME[l.what] : '×' + mf(m);
+  return `${W[l.what][1]} ${v}${l.keep ? '、負けても残る' : ''}`;
+}
+const fired = {};
+function apply(k, l) {
+  let [a, m] = change(l.what, l.how);
+  if (l.keep) {
+    a /= 10; m = 1 + (m - 1) / 10;
+    const p = S.perm[l.what];
+    p[0] = lim(p[0] + a); p[1] = lim(p[1] * m);
+  }
+  set(l.what, (get(l.what) + a) * m);
+  fired[k] = (fired[k] || 0) + 1; lastFire[k] = performance.now();
+}
+const lastFire = {};
+function fire(when) {
+  const n = lineCount();
+  for (let k = 0; k < n; k++) { const l = S.lines[k]; if (l.when === when && complete(l)) apply(k, l); }
+}
+
+const log = [];
+function say(t) { log.unshift(t); log.length = Math.min(log.length, 3); }
+let fx = { me: 0, foe: 0 };
+let alive = true;
+function check() {
+  if (!alive) return;
+  if (S.R.hp <= 0) { lose(); return; }
+  if (S.E.hp <= 0) kill();
+}
+function kill() {
+  S.kills++;
+  fire('kill');
+  S.floor++;
+  if (S.floor > S.best) {
+    S.best = S.floor;
+    while (S.best >= mile(S.mk)) { S.mk++; S.offers++; }
+    while (S.lines.length < lineCount()) { S.lines.push({}); P.toast(`ルールを ${S.lines.length} 行まで書けるように`, 'gold'); }
+  }
+  spawn(); ea = 0;
+}
+function lose() {
+  S.loses++;
+  say(`${S.floor} 階で負けました。1 階から`);
+  S.floor = 1; newRun(); spawn(); ea = 0;
+  fire('lose');
+}
+
+let pa = 0, ea = 0, sa = 0;
+function tick(dt) {
+  if (S.offer || S.offers) return;   // 言葉を選ぶまで止める
+  alive = true;
+  const spd = Math.max(0, Math.min(SPD_MAX, S.R.spd));
+  pa += spd * dt; ea += dt; sa += dt;
+  while (pa >= 1) { pa--; S.E.hp = lim(S.E.hp - S.R.atk); fx.foe++; fire('hit'); check(); if (S.offers) return; }
+  while (ea >= 1) { ea--; S.R.hp = lim(S.R.hp - S.E.atk); fx.me++; fire('hurt'); check(); }
+  while (sa >= 1) { sa--; fire('sec'); check(); }
+}
+
+// 言葉を選ぶ: 3 つの中から 1 つ
+const WEIGHT = { kill: 1, hit: 1, hurt: 1, sec: 1, lose: .7, atk: 1, hp: 1, spd: .8, ehp: 1, eatk: 1, add: 1, sub: 1, mul: .7, dbl: .35, half: .6, fl: .6, keep: .45 };
+function makeOffer() {
+  const ids = Object.keys(W).filter(id => id !== 'keep' || S.best >= 8);
+  const out = [];
+  while (out.length < 3) {
+    const cand = ids.filter(id => !out.includes(id));
+    const sum = cand.reduce((a, id) => a + WEIGHT[id], 0);
+    let r = Math.random() * sum;
+    for (const id of cand) { r -= WEIGHT[id]; if (r <= 0) { out.push(id); break; } }
+  }
+  return out;
+}
+
+const $ = id => document.getElementById(id);
+let sel = null;   // [行, 種類]
+$('lines').addEventListener('click', e => {
+  const b = e.target.closest('[data-l]'); if (!b) return;
+  const k = +b.dataset.l, t = b.dataset.t;
+  if (sel && sel[0] === k && sel[1] === t) {   // 選んだ枠をもう一度押すと外す
+    if (S.lines[k][t]) delete S.lines[k][t];
+    sel = null;
+  } else sel = [k, t];
+  draw(true);
+});
+$('tray').addEventListener('click', e => {
+  if (e.target.closest('[data-off]') && sel) { delete S.lines[sel[0]][sel[1]]; sel = null; draw(true); return; }
+  const b = e.target.closest('[data-w]'); if (!b) return;
+  const id = b.dataset.w, t = W[id][0];
+  let k;
+  if (sel && sel[1] === t) k = sel[0];
+  else { k = S.lines.slice(0, lineCount()).findIndex(l => !l[t]); if (k < 0) { P.toast(`${TYPE_NAME[t]}の枠が空いていません`); return; } }
+  if (left(id) <= 0) return;
+  S.lines[k][t] = id;
+  sel = null;
+  draw(true);
+});
+$('offer').addEventListener('click', e => {
+  const b = e.target.closest('[data-pick]'); if (!b) return;
+  const id = b.dataset.pick;
+  S.words[id] = (S.words[id] || 0) + 1;
+  S.offer = null;
+  P.toast(`「${W[id][1]}」を手に入れました`, 'gold');
+  draw(true);
+});
+$('restart').addEventListener('click', () => { say('1 階からやり直しました'); S.floor = 1; newRun(); spawn(); draw(true); });
+
+function fixedRules() {
+  const f = [
+    ['lock', `1 秒に「速さ」回、敵に「攻撃」のダメージ。速さは 1 秒に ${SPD_MAX} 回まで`],
+    ['lock', '敵は出てから 1 秒ごとに、「敵の攻撃」のダメージ'],
+    ['lock', '敵を倒すと次の階へ。上の階ほど敵が強い'],
+    ['lock', '体力がなくなると負け。1 階に戻り、強さが元に戻る'],
+  ];
+  if (S.words.keep) f.push(['lock', '「ずっと」の変化は 10 分の 1 の大きさで、負けても残る']);
+  return f.map(([i, t]) => `${P.icon(i)}<span>${t}</span>`).join('');
+}
+
+const cache = {};
+function put(id, html, force) { if (cache[id] !== html && (force || !P.busy())) { $(id).innerHTML = html; cache[id] = html; } }
+function draw(force) {
+  if (!S.offer && S.offers) { S.offers--; S.offer = makeOffer(); }
+  const o = $('offer');
+  o.hidden = !S.offer;
+  put('offer', S.offer ? `<h2>言葉をひとつ選ぶ</h2><div class="muted">選ぶまで戦いは止まっています</div><div class="tray">${S.offer.map(id => `<button class="word ${id === 'keep' ? 'keep' : ''}" type="button" data-pick="${id}">${W[id][1]}<span class="c">${TYPE_NAME[W[id][0]]}</span></button>`).join('')}</div>` : '', force);
+
+  $('floor').textContent = S.floor; $('best').textContent = S.best;
+  $('hp').textContent = P.fmt(S.R.hp); $('atk').textContent = P.fmt(S.R.atk);
+  $('spd').textContent = `${P.fmt(Math.max(0, Math.min(SPD_MAX, S.R.spd)))} 回/秒`;
+  $('foeName').textContent = S.E.name;
+  $('ehp').textContent = P.fmt(S.E.hp); $('eatk').textContent = P.fmt(S.E.atk);
+  $('ehpBar').style.width = Math.max(0, Math.min(100, S.E.hp / S.E.max * 100)) + '%';
+  for (const s of ['me', 'foe']) if (fx[s]) { const el = $(s); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); fx[s] = 0; }
+  const m = mile(S.mk), m0 = S.mk ? mile(S.mk - 1) : 1;
+  $('g1').textContent = `${m} 階`; $('g1b').style.width = Math.min(100, (S.best - m0) / (m - m0) * 100) + '%';
+  const nl = LINE_AT[lineCount()];
+  $('g2l').hidden = $('g2').hidden = $('g2b').parentNode.hidden = nl === undefined;
+  if (nl !== undefined) { const p0 = LINE_AT[lineCount() - 1] || 1; $('g2').textContent = `${nl} 階`; $('g2b').style.width = Math.min(100, (S.best - p0) / (nl - p0) * 100) + '%'; }
+  $('log').innerHTML = log.map(t => `<div>${t}</div>`).join('');
+
+  const now = performance.now();
+  const showKeep = (S.words.keep || 0) > 0;
+  put('lines', S.lines.slice(0, lineCount()).map((l, k) => {
+    const slot = t => {
+      const on = l[t], pr = sel && sel[0] === k && sel[1] === t;
+      return `<button class="slot ${on ? 'on' : ''} ${t === 'keep' && on ? 'keep' : ''}" type="button" data-l="${k}" data-t="${t}" aria-pressed="${!!pr}">${on ? W[on][1] : HOLDER[t]}</button>`;
+    };
+    const now2 = complete(l) ? `<span>${effectText(l)}</span><span>${P.fmt(fired[k] || 0)} 回</span>` : '<span>止まっています</span>';
+    return `<div class="line" data-line="${k}"><div class="sent">${slot('when')}<span>たびに</span>${slot('what')}<span>が</span>${slot('how')}${showKeep || l.keep ? slot('keep') : ''}</div><div class="now">${now2}</div></div>`;
+  }).join(''), force);
+  document.querySelectorAll('.line').forEach(el => el.classList.toggle('fire', now - (lastFire[+el.dataset.line] || 0) < 250));
+
+  const t = sel ? sel[1] : null;
+  const selOn = sel && S.lines[sel[0]][sel[1]];
+  put('tray', (selOn ? `<button class="word" type="button" data-off="1">「${W[selOn][1]}」を外す</button>` : '') + TYPES.filter(ty => Object.keys(W).some(id => W[id][0] === ty && S.words[id])).map(ty =>
+    `<div class="grp">${TYPE_NAME[ty]}</div>` + Object.keys(W).filter(id => W[id][0] === ty && S.words[id]).map(id =>
+      `<button class="word ${id === 'keep' ? 'keep' : ''} ${t === ty ? 'fit' : ''}" type="button" data-w="${id}" ${left(id) > 0 ? '' : 'disabled'}>${W[id][1]}<span class="c">残り ${left(id)} 個</span></button>`).join('')).join(''), force);
+
+  const pl = Object.entries(S.perm).filter(([, [a, mm]]) => a !== 0 || mm !== 1);
+  $('permCard').hidden = !pl.length;
+  put('perm', pl.map(([r, [a, mm]]) => `<div>${W[r][1]} ${a ? (a > 0 ? '+' : '−') + P.fmt(Math.abs(a)) : ''}${mm !== 1 ? ' ×' + mf(mm) : ''}</div>`).join(''), force);
+  put('fixed', fixedRules(), force);
+}
+
+P.header({ title: 'ルールを書き換える', reset });
+P.loop(50, tick, draw);
+draw(true);
+</script>
+</body>
+</html>
