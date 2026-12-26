@@ -27,6 +27,7 @@
     bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
     map: '<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/>',
     potion: '<path d="M9 2h6M10 2v6L5 18a3 3 0 0 0 2.7 4h8.6A3 3 0 0 0 19 18l-5-10V2"/><path d="M7 15h10"/>',
+    walker: '<circle cx="13" cy="4" r="2"/><path d="M9 21l2-6 3 3v3M7 12l3-4h4l2 4M11 8l-1 7"/>',
     flag: '<path d="M5 22V3"/><path d="M5 4h12l-2 4 2 4H5"/>',
   };
   function icon(name, cls = 'ico') {

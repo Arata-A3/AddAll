@@ -1,7 +1,7 @@
 // 限りない道の釣り合いを見る。使い方: node tests/roadsim.cjs [旅の回数]
 const R = require('../proto/road-core.js');
 const S = R.fresh();
-const TRIPS = +process.argv[2] || 30, TURN = 0.6, ZIP = 0.02;
+const TRIPS = +process.argv[2] || 30, TURN = 1, ZIP = 0.1;
 for (let t = 0; t < TRIPS; t++) {
   // 準備: 部位ごとに、持っているうちでいちばん強いものを身につける
   for (const sl of R.SLOTS) {
@@ -18,6 +18,7 @@ for (let t = 0; t < TRIPS; t++) {
     S.stance = tr === 'hard' && !R.canZip(S) ? 'charge' : 'norm';
     if (r.hp < st.hp * 0.35) R.potion(S);
     if (gate) R.cheer(S);
+    R.engage(S);
     const zip = R.canZip(S);
     R.turn(S); turns++;
     sec += zip ? ZIP : TURN;

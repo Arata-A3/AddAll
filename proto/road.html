@@ -6,7 +6,7 @@
 <title>限りない道 - AddAll試作</title>
 <script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="common.css?v=0.5">
+<link rel="stylesheet" href="common.css?v=0.6">
 <style>
 .where { display: flex; align-items: baseline; gap: 6px; margin-bottom: 10px; }
 .where b { font-size: 34px; line-height: 1; }
@@ -44,6 +44,21 @@
 .gate .gold { color: var(--gold); font-weight: 700; }
 .sum div { padding: 2px 0; }
 .stat { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-top: 8px; }
+.scene { border-radius: 12px; padding: 10px; margin-bottom: 10px; background: hsl(var(--h) 45% 88%); transition: background .6s; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .scene { background: hsl(var(--h) 30% 19%); } }
+:root[data-theme="dark"] .scene { background: hsl(var(--h) 30% 19%); }
+.scene .area { font-size: 22px; font-weight: 800; }
+.track { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin: 8px 0 6px; }
+.track span { height: 26px; border-radius: 6px; background: rgb(127 127 127 / .18); display: grid; place-items: center; font-size: 10px; color: var(--muted); }
+.track span.done { background: rgb(127 127 127 / .42); }
+.track span.here { background: var(--ink); color: var(--bg); }
+.track span.gate { box-shadow: 0 0 0 2px var(--brass) inset; color: var(--brass); }
+.track span.here.gate { color: var(--bg); }
+.track .ico { width: 16px; height: 16px; }
+.now { font-size: 14px; font-weight: 700; }
+.engage { width: 100%; margin-top: 10px; padding: 12px; font-size: 15px; }
+.urgent { animation: glow 1s infinite; border-color: var(--ok) !important; color: var(--ok); }
+@keyframes glow { 50% { box-shadow: 0 0 0 3px var(--ok-soft); } }
 </style>
 </head>
 <body>
@@ -54,13 +69,18 @@
   </div>
 
   <div class="card" id="field">
-    <div class="where"><b class="num" id="stage"></b><span id="stageUnit">番目</span><span class="grow"></span><span class="muted">いちばん先 <span class="num" id="best">0</span> 番目</span></div>
+    <div class="scene" id="scene">
+      <div class="row"><span class="area" id="area"></span><span class="muted num" id="range"></span><span class="grow"></span><span class="muted">いちばん先 <span class="num" id="best">0</span></span></div>
+      <div class="track" id="track"></div>
+      <div class="now" id="now"></div>
+    </div>
     <div class="arena">
       <div class="side" id="me"><div class="nm">ミルハ <span class="muted num" id="lv"></span></div><div class="bar" style="margin-top:6px"><i id="meHp"></i></div><div class="hp num" id="meHpT"></div></div>
       <div class="side" id="foe"><div class="nm" id="foeName"></div><div class="bar bad" style="margin-top:6px"><i id="foeHp"></i></div><div class="hp num" id="foeHpT"></div></div>
     </div>
     <div class="log" id="log"></div>
     <div id="runCtl">
+      <button class="btn main engage" type="button" id="engage" hidden></button>
       <div class="seg4" id="stances"></div>
       <div class="acts">
         <button class="btn" type="button" id="cheer"></button>
@@ -76,20 +96,21 @@
   <div class="card"><h2>持ち物</h2><div class="muted" id="eqNote" style="margin-bottom:4px"></div><div id="items"></div></div>
   <div class="card" id="gateCard" hidden><h2>番人の記録</h2><div id="gates"></div></div>
 </div>
-<script src="version-history.js?v=0.5"></script>
-<script src="common.js?v=0.5"></script>
-<script src="road-core.js?v=0.5"></script>
+<script src="version-history.js?v=0.6"></script>
+<script src="common.js?v=0.6"></script>
+<script src="road-core.js?v=0.6"></script>
 <script>
 'use strict';
 const R = ROAD;
 const { S, reset } = P.store('addall.proto.road', R.fresh);
 const $ = id => document.getElementById(id);
-const TURN = 0.6;          // 1 手の間（秒）
-const ZIP_PER_TICK = 3;    // 一撃で越える相手を、1 刻みにいくつまで進めるか
+const TURN = 1;             // 1 手の間（秒）
+const ZIP_PER_TICK = 1;    // 一撃で越える相手を、1 刻みにいくつまで進めるか
 const itemName = id => R.ITEMS.find(x => x.id === id).name;
 const gateLabel = s => `${s} 番目の${R.foeName(s)}`;
 
-let acc = 0, logs = [], zipFrom = 0, zipTo = 0;
+let acc = 0, logs = [], zipFrom = 0, zipTo = 0, lastArea = -1;
+const HUES = [110, 140, 30, 45, 170, 200, 10, 280, 220, 250];
 function log(text, cls = '') { logs.unshift({ text, cls }); logs.length = Math.min(logs.length, 4); }
 function flushZip() {
   if (!zipFrom) return;
@@ -125,17 +146,27 @@ function handle(ev, s) {
   }
 }
 
+function watch() {
+  const r = S.run;
+  if (!r) return;
+  const a = R.areaIndex(r.s);
+  if (a !== lastArea) { if (lastArea >= 0) { flushZip(); log(`${R.areaName(r.s)}に入った`); } lastArea = a; }
+  if (r.waiting && !r.told) { r.told = 1; flushZip(); log(`${R.foeName(r.s)}が待ち構えている。${R.trait(r.s).desc}`, 'gold'); }
+}
 function tick(dt) {
-  if (!S.run) return;
+  watch();
+  if (!S.run || S.run.waiting) return;
   let n = 0;
   while (S.run && R.canZip(S) && n < ZIP_PER_TICK) { const s = S.run.s; handle(R.turn(S), s); n++; acc = 0; }
   if (n || !S.run) return;
   acc += dt;
   if (acc >= TURN) { acc -= TURN; const s = S.run.s; handle(R.turn(S), s); }
+  watch();
 }
+$('engage').addEventListener('click', () => { R.engage(S); acc = TURN * 0.5; log(`${R.foeName(S.run.s)}に挑んだ`); draw(); });
 
 $('depart').addEventListener('click', () => {
-  R.startRun(S); logs = []; acc = 0;
+  R.startRun(S); logs = []; acc = 0; lastArea = 0;
   log('出発した');
   $('intro').hidden = true;
   draw();
@@ -213,9 +244,25 @@ function draw() {
   const hp = r ? Math.max(0, r.hp) : st.hp;
   $('meHp').style.width = hp / st.hp * 100 + '%';
   $('meHpT').textContent = `${P.fmt(hp)} / ${P.fmt(st.hp)}`;
+  const s0 = r ? r.s : Math.max(1, S.best + 1);
+  const a0 = R.areaIndex(s0), base = a0 * 10;
+  $('scene').style.setProperty('--h', HUES[a0 % HUES.length]);
+  $('area').textContent = R.areaName(s0);
+  $('range').textContent = ` ${base + 1}〜${base + 10} 番目`;
+  $('track').innerHTML = Array.from({ length: 10 }, (_, i) => {
+    const s = base + i + 1, here = r && s === r.s, gate = R.isGate(s);
+    const cls = [here ? 'here' : '', r && s < r.s ? 'done' : '', gate ? 'gate' : ''].join(' ');
+    return `<span class="${cls}">${here ? P.icon('walker') : gate ? P.icon('flag') : s}</span>`;
+  }).join('');
+  $('now').textContent = !r ? (S.trips ? `家で休んでいる。次は${R.areaName(s0)}の ${s0} 番目を目指す` : '家にいる。旅の支度をしよう')
+    : r.waiting ? `${r.s} 番目、${R.foeName(r.s)}の前で立ち止まっている`
+    : zipFrom ? `${R.areaName(r.s)}を駆け抜けている`
+    : `${R.areaName(r.s)}で ${r.s} 番目の${R.foeName(r.s)}と戦っている`;
   if (r) {
     const s = r.s, fm = R.foeHp(s);
-    $('stage').textContent = s; $('stageUnit').textContent = '番目';
+    const e = $('engage');
+    e.hidden = !r.waiting;
+    e.textContent = `${R.foeName(s)}に挑む`;
     $('foeName').innerHTML = R.foeName(s) + (R.isGate(s) ? `<span class="tag">${R.trait(s).name}</span>` : '');
     $('foeHp').style.width = Math.max(0, r.foe.hp) / fm * 100 + '%';
     $('foeHpT').textContent = `${P.fmt(Math.max(0, r.foe.hp))} / ${P.fmt(fm)}`;
@@ -228,10 +275,10 @@ function draw() {
     const p = $('potion');
     p.innerHTML = `${P.icon('potion')} 薬 ${r.potions}`;
     p.disabled = r.potions <= 0 || r.hp >= st.hp;
+    p.classList.toggle('urgent', !p.disabled && r.hp < st.hp * 0.35);
     const b = $('back');
     b.innerHTML = b.dataset.armed ? 'もう一度で戻る' : P.icon('flag');
   } else {
-    $('stage').textContent = ''; $('stageUnit').textContent = '出発前';
     $('foeName').textContent = '家にいる';
     $('foeHp').style.width = '0%';
     $('foeHpT').textContent = '';

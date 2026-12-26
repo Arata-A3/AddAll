@@ -35,6 +35,10 @@
   const XN = 1.25;         // 1 レベルごとに必要な経験が増える割合
   const CHEER_TURNS = 5, CHEER_CD = 12, POTIONS = 2;
 
+  // 場所: 10 番ごとに変わる。ひと回りしたら「奥の」を付けてくり返す
+  const AREAS = ['草原', '森', '洞窟', '砂の道', '湿地', '雪山', '火山', '古城', '雲の道', '星の野'];
+  const areaIndex = s => Math.floor((s - 1) / 10);
+  const areaName = s => { const i = areaIndex(s); return '奥の'.repeat(Math.floor(i / AREAS.length)) + AREAS[i % AREAS.length]; };
   const isGate = s => s % 10 === 0;
   const trait = s => TRAITS[(s / 10 - 1) % TRAITS.length];
   const foeName = s => (isGate(s) ? '番人の' : '') + FOES[Math.floor((s - 1) / 5) % FOES.length];
@@ -89,6 +93,8 @@
   function nextFoe(S) {
     const r = S.run;
     r.foe = { hp: foeHp(r.s), turns: 0, charge: 0 };
+    // 番人の前では、一撃で倒せないかぎり立ち止まって合図を待つ
+    r.waiting = isGate(r.s) && !canZip(S);
   }
 
   // 相手を一撃で倒せるなら、手番を待たずに越える
@@ -150,6 +156,7 @@
   // 1 手すすめる。起きたことを返す
   function turn(S) {
     const r = S.run, s = r.s, f = r.foe, st = stats(S), ev = [];
+    if (r.waiting) return ev;
     if (canZip(S)) return win(S, true).concat([{ t: 'zip' }]);
     f.turns++;
     if (r.cheer > 0) r.cheer--; else if (r.cd > 0) r.cd--;
@@ -186,6 +193,8 @@
     return ev;
   }
 
+  function engage(S) { if (S.run) S.run.waiting = false; }
+
   function cheer(S) {
     const r = S.run;
     if (!r || r.cheer > 0 || r.cd > 0) return false;
@@ -210,6 +219,6 @@
     S.run = null;
   }
 
-  const api = { FOES, TRAITS, ITEMS, SLOTS, STANCES, CHEER_TURNS, CHEER_CD, POTIONS, isGate, trait, foeName, foeHp, foeAtk, xpNeed, fresh, qf, stats, startRun, turn, cheer, potion, endRun, canZip, pickItem };
+  const api = { AREAS, areaIndex, areaName, engage, FOES, TRAITS, ITEMS, SLOTS, STANCES, CHEER_TURNS, CHEER_CD, POTIONS, isGate, trait, foeName, foeHp, foeAtk, xpNeed, fresh, qf, stats, startRun, turn, cheer, potion, endRun, canZip, pickItem };
   if (typeof module !== 'undefined') module.exports = api; else root.ROAD = api;
 })(this);
