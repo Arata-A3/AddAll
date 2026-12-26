@@ -6,7 +6,7 @@
 <title>限りない道 - AddAll試作</title>
 <script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="common.css?v=0.6">
+<link rel="stylesheet" href="common.css?v=0.7">
 <style>
 .where { display: flex; align-items: baseline; gap: 6px; margin-bottom: 10px; }
 .where b { font-size: 34px; line-height: 1; }
@@ -15,6 +15,7 @@
 .side .nm { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side .hp { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 99px; background: var(--brass-soft); color: var(--brass); margin-left: 4px; vertical-align: 1px; }
+#foeTags .tag { margin: 4px 4px 0 0; }
 .hit { animation: shake .18s; }
 @keyframes shake { 30% { transform: translateX(-3px); } 70% { transform: translateX(3px); } }
 .log { margin-top: 10px; font-size: 13px; min-height: 4.8em; }
@@ -76,7 +77,7 @@
     </div>
     <div class="arena">
       <div class="side" id="me"><div class="nm">ミルハ <span class="muted num" id="lv"></span></div><div class="bar" style="margin-top:6px"><i id="meHp"></i></div><div class="hp num" id="meHpT"></div></div>
-      <div class="side" id="foe"><div class="nm" id="foeName"></div><div class="bar bad" style="margin-top:6px"><i id="foeHp"></i></div><div class="hp num" id="foeHpT"></div></div>
+      <div class="side" id="foe"><div class="nm" id="foeName"></div><div id="foeTags" style="min-height:0"></div><div class="bar bad" style="margin-top:6px"><i id="foeHp"></i></div><div class="hp num" id="foeHpT"></div></div>
     </div>
     <div class="log" id="log"></div>
     <div id="runCtl">
@@ -96,18 +97,21 @@
   <div class="card"><h2>持ち物</h2><div class="muted" id="eqNote" style="margin-bottom:4px"></div><div id="items"></div></div>
   <div class="card" id="gateCard" hidden><h2>番人の記録</h2><div id="gates"></div></div>
 </div>
-<script src="version-history.js?v=0.6"></script>
-<script src="common.js?v=0.6"></script>
-<script src="road-core.js?v=0.6"></script>
+<script src="version-history.js?v=0.7"></script>
+<script src="common.js?v=0.7"></script>
+<script src="road-core.js?v=0.7"></script>
 <script>
 'use strict';
 const R = ROAD;
 const { S, reset } = P.store('addall.proto.road', R.fresh);
+R.migrate(S);
 const $ = id => document.getElementById(id);
 const TURN = 1;             // 1 手の間（秒）
 const ZIP_PER_TICK = 1;    // 一撃で越える相手を、1 刻みにいくつまで進めるか
 const itemName = id => R.ITEMS.find(x => x.id === id).name;
 const gateLabel = s => `${s} 番目の${R.foeName(s)}`;
+const tags = s => R.isGate(s) ? R.traits(s).map(t => `<span class="tag">${t.name}</span>`).join('') : '';
+const traitDesc = s => R.traits(s).map(t => `${t.name}: ${t.desc}`).join('。');
 
 let acc = 0, logs = [], zipFrom = 0, zipTo = 0, lastArea = -1;
 const HUES = [110, 140, 30, 45, 170, 200, 10, 280, 220, 250];
@@ -122,10 +126,11 @@ function shake(el) { el.classList.remove('hit'); void el.offsetWidth; el.classLi
 function handle(ev, s) {
   for (const e of ev) {
     if (e.t === 'zip') { if (!zipFrom) zipFrom = s; zipTo = s; }
-    else if (e.t === 'hit') { flushZip(); P.pop($('foe'), P.fmt(e.d), 'var(--bad)'); shake($('foe')); }
+    else if (e.t === 'hit') { flushZip(); P.pop($('foe'), (e.n > 1 ? `${e.n} 回 ` : '') + P.fmt(e.d), 'var(--bad)'); shake($('foe')); }
+    else if (e.t === 'back') P.pop($('foe'), '返した ' + P.fmt(e.d), 'var(--brass)');
     else if (e.t === 'big') log('ためた一撃');
-    else if (e.t === 'charge') log(`力をためている（${e.n}/2）`);
-    else if (e.t === 'hurt') { P.pop($('me'), P.fmt(e.d), 'var(--bad)'); shake($('me')); }
+    else if (e.t === 'charge') log(`力をためている（${e.n}/${R.stats(S).chargeTurns - 1}）`);
+    else if (e.t === 'hurt') { P.pop($('me'), (e.back ? '跳ね返された ' : '') + P.fmt(e.d), 'var(--bad)'); shake($('me')); }
     else if (e.t === 'evade') P.pop($('me'), 'かわした', 'var(--ok)');
     else if (e.t === 'lv') P.pop($('me'), `Lv ${e.n}`, 'var(--mana)');
     else if (e.t === 'gateFirst') { flushZip(); log(`${gateLabel(e.s)}を越えた（${e.turns} 手）`, 'gold'); P.toast(`${gateLabel(e.s)}をはじめて越えた`, 'gold'); }
@@ -151,7 +156,7 @@ function watch() {
   if (!r) return;
   const a = R.areaIndex(r.s);
   if (a !== lastArea) { if (lastArea >= 0) { flushZip(); log(`${R.areaName(r.s)}に入った`); } lastArea = a; }
-  if (r.waiting && !r.told) { r.told = 1; flushZip(); log(`${R.foeName(r.s)}が待ち構えている。${R.trait(r.s).desc}`, 'gold'); }
+  if (r.waiting && !r.told) { r.told = 1; flushZip(); log(`${R.foeName(r.s)}が待ち構えている。${traitDesc(r.s)}`, 'gold'); }
 }
 function tick(dt) {
   watch();
@@ -182,10 +187,9 @@ $('back').addEventListener('click', () => {
   draw();
 });
 $('items').addEventListener('click', e => {
-  const b = e.target.closest('[data-wear]');
+  const b = e.target.closest('[data-wear],[data-unwear]');
   if (!b || S.run) return;
-  const id = b.dataset.wear;
-  S.eq[R.ITEMS.find(x => x.id === id).slot] = id;
+  if (b.dataset.wear) R.wear(S, b.dataset.wear); else R.unwear(S, b.dataset.unwear);
   itemsKey = ''; draw();
 });
 
@@ -194,14 +198,17 @@ function drawItems() {
   const key = JSON.stringify([S.items, S.eq, !!S.run]);
   if (key === itemsKey || P.busy()) return;
   itemsKey = key;
-  $('eqNote').textContent = S.run ? '旅の間は持ち替えられません' : '部位ごとにひとつ身につけて出発します。同じものをまた拾うと、良いほうを受け継いで品質が上がり、100% で完璧になります';
-  $('items').innerHTML = R.SLOTS.map(sl => `<div class="grp">${sl.name}</div>` + R.ITEMS.filter(x => x.slot === sl.id).map(x => {
+  $('eqNote').textContent = S.run ? '旅の間は持ち替えられません' : '武器と防具はひとつ、飾りは 2 つまで身につけて出発します。同じものをまた拾うと、良いほうを受け継いで品質が上がり、100% で完璧になります';
+  $('items').innerHTML = R.KINDS.map(k => `<div class="grp">${k.name}</div>` + R.ITEMS.filter(x => x.slot === k.id).map(x => {
     const it = S.items[x.id];
     if (!it) return `<div class="it unknown">${P.icon('lock')}<span>まだ見つけていない</span><span></span></div>`;
-    const on = S.eq[sl.id] === x.id, perfect = it.q >= 100;
+    const on = Object.values(S.eq).includes(x.id), perfect = it.q >= 100;
+    const btn = S.run ? (on ? '<span class="on">身につけている</span>' : '<span></span>')
+      : on ? (k.id === 'c' ? `<button class="btn" type="button" data-unwear="${x.id}">外す</button>` : '<span class="on">身につけている</span>')
+      : `<button class="btn" type="button" data-wear="${x.id}">身につける</button>`;
     return `<div class="it ${perfect ? 'perfect' : ''}">${P.icon(x.icon)}<span class="nm">${x.name} ${perfect ? P.icon('star') : ''}<span class="muted num"> ${it.lv} 番目の品・品質 ${P.pct(it.q)}</span></span>`
-      + (on ? '<span class="on">身につけている</span>' : S.run ? '<span></span>' : `<button class="btn" type="button" data-wear="${x.id}">身につける</button>`)
-      + `<div class="d">${x.desc}</div><div class="bar ${perfect ? 'gold' : ''}"><i style="width:${it.q}%"></i></div></div>`;
+      + btn
+      + `<div class="d">${x.desc}${x.id === 'soul' ? `（いまの魂 ${P.fmt(S.soul)}）` : ''}${on && k.id === 'c' ? '<span class="on">　身につけている</span>' : ''}</div><div class="bar ${perfect ? 'gold' : ''}"><i style="width:${it.q}%"></i></div></div>`;
   }).join('')).join('');
 }
 function drawSum() {
@@ -226,11 +233,10 @@ function drawGates() {
   const key = JSON.stringify(S.gates) + next;
   if (key === gatesKey || P.busy()) return;
   gatesKey = key;
-  const tr = s => R.trait(s);
   $('gates').innerHTML = list.map(s => {
     const g = S.gates[s];
-    return `<div class="gate">${gateLabel(s)}<span class="tag">${tr(s).name}</span><div class="muted">はじめて越えたのは ${g.trip} 回目の旅（${g.turns} 手）。いまは${g.last ? ` ${g.last} 手` : ' <span class="gold">一撃</span>'}</div></div>`;
-  }).join('') + `<div class="gate">${gateLabel(next)}<span class="tag">${tr(next).name}</span><div class="muted">まだ越えていない。${tr(next).desc}</div></div>`;
+    return `<div class="gate">${gateLabel(s)}${tags(s)}<div class="muted">はじめて越えたのは ${g.trip} 回目の旅（${g.turns} 手）。いまは${g.last ? ` ${g.last} 手` : ' <span class="gold">一撃</span>'}</div></div>`;
+  }).join('') + `<div class="gate">${gateLabel(next)}${tags(next)}<div class="muted">まだ越えていない。${traitDesc(next)}</div></div>`;
 }
 
 function draw() {
@@ -263,7 +269,7 @@ function draw() {
     const e = $('engage');
     e.hidden = !r.waiting;
     e.textContent = `${R.foeName(s)}に挑む`;
-    $('foeName').innerHTML = R.foeName(s) + (R.isGate(s) ? `<span class="tag">${R.trait(s).name}</span>` : '');
+    $('foeName').textContent = R.foeName(s); $('foeTags').innerHTML = tags(s);
     $('foeHp').style.width = Math.max(0, r.foe.hp) / fm * 100 + '%';
     $('foeHpT').textContent = `${P.fmt(Math.max(0, r.foe.hp))} / ${P.fmt(fm)}`;
     if (!P.busy()) {
@@ -279,7 +285,7 @@ function draw() {
     const b = $('back');
     b.innerHTML = b.dataset.armed ? 'もう一度で戻る' : P.icon('flag');
   } else {
-    $('foeName').textContent = '家にいる';
+    $('foeName').textContent = '家にいる'; $('foeTags').innerHTML = '';
     $('foeHp').style.width = '0%';
     $('foeHpT').textContent = '';
     $('depart').textContent = S.trips ? `${S.trips + 1} 回目の旅に出る` : '旅に出る';

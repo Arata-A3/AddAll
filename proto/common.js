@@ -28,6 +28,14 @@
     map: '<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/>',
     potion: '<path d="M9 2h6M10 2v6L5 18a3 3 0 0 0 2.7 4h8.6A3 3 0 0 0 19 18l-5-10V2"/><path d="M7 15h10"/>',
     walker: '<circle cx="13" cy="4" r="2"/><path d="M9 21l2-6 3 3v3M7 12l3-4h4l2 4M11 8l-1 7"/>',
+    spear: '<path d="M4 20L18 6"/><path d="M15 3h6v6l-3 0-3-3z"/>',
+    whip: '<path d="M4 20l4-4"/><path d="M8 16c4-4 10-2 12-6s-2-7-6-5"/>',
+    mirror: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 8l-2 3M13 7l-5 8"/>',
+    robe: '<path d="M9 3h6l5 5-3 2v11H7V10L4 8z"/><path d="M12 3v18"/>',
+    mask: '<path d="M4 6c5-3 11-3 16 0 0 9-4 14-8 14S4 15 4 6z"/><path d="M8 10l3 1.5M16 10l-3 1.5M9 16c2-1.5 4-1.5 6 0"/>',
+    hourglass: '<path d="M6 2h12M6 22h12"/><path d="M7 2c0 6 10 6 10 10S7 16 7 22M17 2c0 6-10 6-10 10s10 4 10 10"/>',
+    soul: '<path d="M12 2l7 10-7 10-7-10z"/><path d="M12 7l3.5 5L12 17l-3.5-5z"/>',
+    charm: '<rect x="7" y="7" width="10" height="14" rx="2"/><path d="M12 3v4M10 12h4M12 10v6"/>',
     flag: '<path d="M5 22V3"/><path d="M5 4h12l-2 4 2 4H5"/>',
   };
   function icon(name, cls = 'ico') {
