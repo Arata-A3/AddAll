@@ -27,7 +27,7 @@
 |---|---|
 | index.html | ゲーム本体（HTML・CSS・JS を1つにまとめたもの） |
 | sw.js | サービスワーカー（オフラインで遊べるようにする） |
-| proto/ | 作り直しに向けた試作（限りない塔・棚を埋める・注文をさばく・ルールを書き換える）。https://arata-a3.github.io/AddAll/proto/ で遊べる |
+| proto/ | 作り直しに向けた試作（限りない塔・棚を埋める・注文をさばく・ルールを書き換える・限りない道）。https://arata-a3.github.io/AddAll/proto/ で遊べる |
 | manifest.webmanifest | ホーム画面に入れるときの名前とアイコン |
 | icon.svg / icon-*.png / apple-touch-icon.png / og-image.png | アイコンとリンクのプレビュー画像 |
 | tests/run.mjs | 自動テスト（`node tests/run.mjs`。Chrome が必要） |

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>限りない道 - AddAll試作</title>
+<script>try { const a = JSON.parse(localStorage.getItem('addall.proto.pref') || '{}').appearance; if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a; } catch (e) { }</script>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="common.css?v=0.5">
+<style>
+.where { display: flex; align-items: baseline; gap: 6px; margin-bottom: 10px; }
+.where b { font-size: 34px; line-height: 1; }
+.arena { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.side { border-radius: 12px; padding: 10px; background: var(--surface2); user-select: none; min-width: 0; }
+.side .nm { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side .hp { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 99px; background: var(--brass-soft); color: var(--brass); margin-left: 4px; vertical-align: 1px; }
+.hit { animation: shake .18s; }
+@keyframes shake { 30% { transform: translateX(-3px); } 70% { transform: translateX(3px); } }
+.log { margin-top: 10px; font-size: 13px; min-height: 4.8em; }
+.log div { color: var(--muted); }
+.log div:first-child { color: var(--ink); }
+.log .gold { color: var(--gold); font-weight: 700; }
+.seg4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+.seg4 button { border: 1px solid var(--line); background: var(--surface2); border-radius: 10px; padding: 9px 2px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.seg4 button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.acts { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-top: 8px; }
+.acts .btn { white-space: nowrap; padding: 10px 8px; }
+.acts .btn:disabled { opacity: .45; }
+.go { width: 100%; padding: 14px; font-size: 16px; }
+.it { display: grid; grid-template-columns: 26px 1fr auto; gap: 2px 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+.it:first-of-type { border-top: none; }
+.it .bar { grid-column: 2 / 4; height: 6px; }
+.it .d { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
+.it .nm { font-weight: 700; }
+.it.perfect .nm { color: var(--gold); }
+.it.unknown { color: var(--muted); }
+.it .btn { padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+.it .on { font-size: 12px; font-weight: 700; color: var(--ok); white-space: nowrap; }
+.grp { font-size: 12px; color: var(--muted); font-weight: 700; margin: 10px 0 2px; }
+.grp:first-child { margin-top: 0; }
+.gate { padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.gate:first-of-type { border-top: none; }
+.gate .gold { color: var(--gold); font-weight: 700; }
+.sum div { padding: 2px 0; }
+.stat { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" id="intro" hidden>
+    <b>遊び方</b>
+    <div class="muted" style="margin-top:4px">旅人のミルハが道を進み、出会う相手と戦います。あなたは出発の前に持ち物を選び、旅の間は指示と応援、薬で手助けします。倒れたら帰ってきますが、レベルと拾った持ち物はずっと残ります。10 番目ごとに、くせのある番人が待っています。</div>
+  </div>
+
+  <div class="card" id="field">
+    <div class="where"><b class="num" id="stage"></b><span id="stageUnit">番目</span><span class="grow"></span><span class="muted">いちばん先 <span class="num" id="best">0</span> 番目</span></div>
+    <div class="arena">
+      <div class="side" id="me"><div class="nm">ミルハ <span class="muted num" id="lv"></span></div><div class="bar" style="margin-top:6px"><i id="meHp"></i></div><div class="hp num" id="meHpT"></div></div>
+      <div class="side" id="foe"><div class="nm" id="foeName"></div><div class="bar bad" style="margin-top:6px"><i id="foeHp"></i></div><div class="hp num" id="foeHpT"></div></div>
+    </div>
+    <div class="log" id="log"></div>
+    <div id="runCtl">
+      <div class="seg4" id="stances"></div>
+      <div class="acts">
+        <button class="btn" type="button" id="cheer"></button>
+        <button class="btn" type="button" id="potion"></button>
+        <button class="btn" type="button" id="back" aria-label="引き返す"></button>
+      </div>
+    </div>
+    <div id="homeCtl"><button class="btn main go" type="button" id="depart"></button></div>
+    <div class="stat"><span>経験 <span class="num" id="xp"></span></span><span class="muted">旅 <span class="num" id="trips"></span> 回</span></div>
+  </div>
+
+  <div class="card" id="sumCard" hidden><h2>前の旅</h2><div class="sum" id="sum"></div></div>
+  <div class="card"><h2>持ち物</h2><div class="muted" id="eqNote" style="margin-bottom:4px"></div><div id="items"></div></div>
+  <div class="card" id="gateCard" hidden><h2>番人の記録</h2><div id="gates"></div></div>
+</div>
+<script src="version-history.js?v=0.5"></script>
+<script src="common.js?v=0.5"></script>
+<script src="road-core.js?v=0.5"></script>
+<script>
+'use strict';
+const R = ROAD;
+const { S, reset } = P.store('addall.proto.road', R.fresh);
+const $ = id => document.getElementById(id);
+const TURN = 0.6;          // 1 手の間（秒）
+const ZIP_PER_TICK = 3;    // 一撃で越える相手を、1 刻みにいくつまで進めるか
+const itemName = id => R.ITEMS.find(x => x.id === id).name;
+const gateLabel = s => `${s} 番目の${R.foeName(s)}`;
+
+let acc = 0, logs = [], zipFrom = 0, zipTo = 0;
+function log(text, cls = '') { logs.unshift({ text, cls }); logs.length = Math.min(logs.length, 4); }
+function flushZip() {
+  if (!zipFrom) return;
+  log(zipFrom === zipTo ? `${zipTo} 番目を一撃で越えた` : `${zipFrom}〜${zipTo} 番目を一撃で駆け抜けた`);
+  zipFrom = 0;
+}
+function shake(el) { el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
+
+function handle(ev, s) {
+  for (const e of ev) {
+    if (e.t === 'zip') { if (!zipFrom) zipFrom = s; zipTo = s; }
+    else if (e.t === 'hit') { flushZip(); P.pop($('foe'), P.fmt(e.d), 'var(--bad)'); shake($('foe')); }
+    else if (e.t === 'big') log('ためた一撃');
+    else if (e.t === 'charge') log(`力をためている（${e.n}/2）`);
+    else if (e.t === 'hurt') { P.pop($('me'), P.fmt(e.d), 'var(--bad)'); shake($('me')); }
+    else if (e.t === 'evade') P.pop($('me'), 'かわした', 'var(--ok)');
+    else if (e.t === 'lv') P.pop($('me'), `Lv ${e.n}`, 'var(--mana)');
+    else if (e.t === 'gateFirst') { flushZip(); log(`${gateLabel(e.s)}を越えた（${e.turns} 手）`, 'gold'); P.toast(`${gateLabel(e.s)}をはじめて越えた`, 'gold'); }
+    else if (e.t === 'gateAgain') {
+      flushZip();
+      if (e.turns === 0) { log(`${gateLabel(e.s)}を一撃。はじめは ${e.first} 手かかった`, 'gold'); if (e.before > 0) P.toast(`${gateLabel(e.s)}を一撃（はじめは ${e.first} 手）`, 'gold'); }
+      else if (e.turns < e.first) log(`${gateLabel(e.s)}を ${e.turns} 手で越えた（はじめは ${e.first} 手）`, 'gold');
+      else log(`${gateLabel(e.s)}を越えた（${e.turns} 手）`);
+    }
+    else if (e.t === 'item') {
+      const it = S.items[e.id];
+      if (e.res === 'new') P.toast(`${itemName(e.id)}を拾った`);
+      else if (e.res === 'perfect' && !it.told) { it.told = 1; P.toast(`${itemName(e.id)}が完璧になった`, 'gold'); }
+      else log(`${itemName(e.id)}を拾って重ねた（品質 ${P.pct(it.q)}）`);
+      itemsKey = '';
+    }
+    else if (e.t === 'fell') { flushZip(); log(`${s} 番目で倒れた。帰ってきた`); P.toast('ミルハが帰ってきた'); sumKey = ''; }
+  }
+}
+
+function tick(dt) {
+  if (!S.run) return;
+  let n = 0;
+  while (S.run && R.canZip(S) && n < ZIP_PER_TICK) { const s = S.run.s; handle(R.turn(S), s); n++; acc = 0; }
+  if (n || !S.run) return;
+  acc += dt;
+  if (acc >= TURN) { acc -= TURN; const s = S.run.s; handle(R.turn(S), s); }
+}
+
+$('depart').addEventListener('click', () => {
+  R.startRun(S); logs = []; acc = 0;
+  log('出発した');
+  $('intro').hidden = true;
+  draw();
+});
+$('stances').addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return; S.stance = b.dataset.st; draw(); });
+$('cheer').addEventListener('click', () => { if (R.cheer(S)) { log('応援した。しばらく痛手が増える'); P.pop($('me'), '応援', 'var(--gold)'); } draw(); });
+$('potion').addEventListener('click', () => { if (R.potion(S)) { log('薬を渡した'); P.pop($('me'), '回復', 'var(--ok)'); } draw(); });
+$('back').addEventListener('click', () => {
+  const b = $('back');
+  if (!b.dataset.armed) { b.dataset.armed = '1'; draw(); setTimeout(() => { delete b.dataset.armed; draw(); }, 2500); return; }
+  delete b.dataset.armed;
+  flushZip(); const s = S.run.s; R.endRun(S, 'back'); log(`${s} 番目で引き返した`); sumKey = '';
+  draw();
+});
+$('items').addEventListener('click', e => {
+  const b = e.target.closest('[data-wear]');
+  if (!b || S.run) return;
+  const id = b.dataset.wear;
+  S.eq[R.ITEMS.find(x => x.id === id).slot] = id;
+  itemsKey = ''; draw();
+});
+
+let itemsKey = '', sumKey = '', gatesKey = '';
+function drawItems() {
+  const key = JSON.stringify([S.items, S.eq, !!S.run]);
+  if (key === itemsKey || P.busy()) return;
+  itemsKey = key;
+  $('eqNote').textContent = S.run ? '旅の間は持ち替えられません' : '部位ごとにひとつ身につけて出発します。同じものをまた拾うと、良いほうを受け継いで品質が上がり、100% で完璧になります';
+  $('items').innerHTML = R.SLOTS.map(sl => `<div class="grp">${sl.name}</div>` + R.ITEMS.filter(x => x.slot === sl.id).map(x => {
+    const it = S.items[x.id];
+    if (!it) return `<div class="it unknown">${P.icon('lock')}<span>まだ見つけていない</span><span></span></div>`;
+    const on = S.eq[sl.id] === x.id, perfect = it.q >= 100;
+    return `<div class="it ${perfect ? 'perfect' : ''}">${P.icon(x.icon)}<span class="nm">${x.name} ${perfect ? P.icon('star') : ''}<span class="muted num"> ${it.lv} 番目の品・品質 ${P.pct(it.q)}</span></span>`
+      + (on ? '<span class="on">身につけている</span>' : S.run ? '<span></span>' : `<button class="btn" type="button" data-wear="${x.id}">身につける</button>`)
+      + `<div class="d">${x.desc}</div><div class="bar ${perfect ? 'gold' : ''}"><i style="width:${it.q}%"></i></div></div>`;
+  }).join('')).join('');
+}
+function drawSum() {
+  const L = S.last;
+  $('sumCard').hidden = !L || !!S.run;
+  const key = JSON.stringify(L) + !!S.run;
+  if (!L || key === sumKey) return;
+  sumKey = key;
+  const rows = [
+    `${L.trip} 回目の旅: ${L.why === 'back' ? `${L.reached} 番目で引き返した` : `${L.reached} 番目で倒れた`}`,
+    `倒した相手 ${L.kills}（そのうち一撃 ${L.zip}）`,
+    `経験 +${P.fmt(L.xp)}`,
+  ];
+  for (const s of L.cleared) { const g = S.gates[s]; if (g.trip < L.trip) rows.push(`${gateLabel(s)}: はじめ ${g.turns} 手 → 今回 ${g.last ? g.last + ' 手' : '一撃'}`); }
+  if (L.found.length) rows.push('拾った物: ' + [...new Set(L.found)].map(itemName).join('、'));
+  $('sum').innerHTML = rows.map(r => `<div>${r}</div>`).join('');
+}
+function drawGates() {
+  const list = Object.keys(S.gates).map(Number).sort((a, b) => a - b);
+  const next = (Math.floor(S.best / 10) + 1) * 10;
+  $('gateCard').hidden = !list.length && S.best < 5;
+  const key = JSON.stringify(S.gates) + next;
+  if (key === gatesKey || P.busy()) return;
+  gatesKey = key;
+  const tr = s => R.trait(s);
+  $('gates').innerHTML = list.map(s => {
+    const g = S.gates[s];
+    return `<div class="gate">${gateLabel(s)}<span class="tag">${tr(s).name}</span><div class="muted">はじめて越えたのは ${g.trip} 回目の旅（${g.turns} 手）。いまは${g.last ? ` ${g.last} 手` : ' <span class="gold">一撃</span>'}</div></div>`;
+  }).join('') + `<div class="gate">${gateLabel(next)}<span class="tag">${tr(next).name}</span><div class="muted">まだ越えていない。${tr(next).desc}</div></div>`;
+}
+
+function draw() {
+  const r = S.run, st = R.stats(S);
+  $('intro').hidden = S.trips > 0;
+  $('best').textContent = S.best;
+  $('lv').textContent = 'Lv ' + S.lv;
+  $('xp').textContent = `${P.fmt(S.xp)} / ${P.fmt(R.xpNeed(S.lv))}`;
+  $('trips').textContent = S.trips;
+  $('runCtl').hidden = !r; $('homeCtl').hidden = !!r;
+  const hp = r ? Math.max(0, r.hp) : st.hp;
+  $('meHp').style.width = hp / st.hp * 100 + '%';
+  $('meHpT').textContent = `${P.fmt(hp)} / ${P.fmt(st.hp)}`;
+  if (r) {
+    const s = r.s, fm = R.foeHp(s);
+    $('stage').textContent = s; $('stageUnit').textContent = '番目';
+    $('foeName').innerHTML = R.foeName(s) + (R.isGate(s) ? `<span class="tag">${R.trait(s).name}</span>` : '');
+    $('foeHp').style.width = Math.max(0, r.foe.hp) / fm * 100 + '%';
+    $('foeHpT').textContent = `${P.fmt(Math.max(0, r.foe.hp))} / ${P.fmt(fm)}`;
+    if (!P.busy()) {
+      $('stances').innerHTML = R.STANCES.map(x => `<button type="button" data-st="${x.id}" aria-pressed="${S.stance === x.id}">${x.name}</button>`).join('');
+    }
+    const c = $('cheer');
+    c.innerHTML = `${P.icon('heart')} ` + (r.cheer > 0 ? `応援中 ${r.cheer}` : r.cd > 0 ? `応援 あと ${r.cd} 手` : '応援する');
+    c.disabled = r.cheer > 0 || r.cd > 0;
+    const p = $('potion');
+    p.innerHTML = `${P.icon('potion')} 薬 ${r.potions}`;
+    p.disabled = r.potions <= 0 || r.hp >= st.hp;
+    const b = $('back');
+    b.innerHTML = b.dataset.armed ? 'もう一度で戻る' : P.icon('flag');
+  } else {
+    $('stage').textContent = ''; $('stageUnit').textContent = '出発前';
+    $('foeName').textContent = '家にいる';
+    $('foeHp').style.width = '0%';
+    $('foeHpT').textContent = '';
+    $('depart').textContent = S.trips ? `${S.trips + 1} 回目の旅に出る` : '旅に出る';
+  }
+  $('log').innerHTML = logs.map(l => `<div class="${l.cls}">${l.text}</div>`).join('');
+  drawItems(); drawSum(); drawGates();
+}
+
+P.header({ title: '限りない道', reset });
+if (S.run) log('旅の続き');
+P.loop(100, tick, draw);
+draw();
+</script>
+</body>
+</html>

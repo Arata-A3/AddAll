@@ -18,6 +18,16 @@
     rule: '<path d="M5 3h10l4 4v14H5z"/><path d="M9 10h6M9 14h6M9 18h4"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+    road: '<path d="M8 3L4 21M16 3l4 18"/><path d="M12 4v3M12 11v3M12 18v3"/>',
+    hammer: '<path d="M14 4l6 6-3 3-6-6z"/><path d="M12.5 8.5L3 18l3 3 9.5-9.5"/>',
+    twin: '<path d="M4 3l9 9M20 3l-9 9"/><path d="M8 13l-4 4 3 3 4-4M16 13l4 4-3 3-4-4"/>',
+    thorn: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 2V0M20 5l2-1M4 5L2 4M20 12h2M4 12H2"/>',
+    cloak: '<path d="M9 3h6l1 4 4 14H4L8 7z"/><path d="M9 3c0 2 1.3 3 3 3s3-1 3-3"/>',
+    fang: '<path d="M5 4h14c0 6-2 9-3.5 16L12 10l-3.5 10C7 13 5 10 5 4z"/>',
+    bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
+    map: '<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/>',
+    potion: '<path d="M9 2h6M10 2v6L5 18a3 3 0 0 0 2.7 4h8.6A3 3 0 0 0 19 18l-5-10V2"/><path d="M7 15h10"/>',
+    flag: '<path d="M5 22V3"/><path d="M5 4h12l-2 4 2 4H5"/>',
   };
   function icon(name, cls = 'ico') {
     return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
